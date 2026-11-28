@@ -366,8 +366,9 @@ for cmd in "${NEEDED[@]}"; do
     command -v "$cmd" >/dev/null 2>&1 || die "missing command: $cmd"
 done
 
-# canon prints no trailing newline, so this command substitution loses nothing.
-EXT_DIR=$(canon "$EXT_DIR") || die 'the extensions dir path contains a newline (or cannot be resolved); refusing'
+# Resolved later, under the lock (resolve_ext_dirs); a newline is refused up front, before the build.
+EXT_DIR_RAW=$EXT_DIR
+[[ $EXT_DIR_RAW != *$'\n'* ]] || die 'the extensions dir path contains a newline; refusing'
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/vitals-fork-install.XXXXXX")
 
 # --- identity of this fork, from ./metadata.json ------------------------------------------------
@@ -440,6 +441,14 @@ pyjson_stdin() {
 }
 
 # --- helpers on installed copies ----------------------------------------------------------------
+# Resolves the user extensions dir (EXT_DIR) and the system ones (SYS_EXT_DIRS). Called under the lock, right
+# before the checks that use them, so a symlink retargeted while the lock was awaited is seen.
+resolve_ext_dirs() {
+    # canon prints no trailing newline, so this command substitution loses nothing.
+    EXT_DIR=$(canon "$EXT_DIR_RAW") || die 'the extensions dir path contains a newline (or cannot be resolved); refusing'
+    load_system_ext_dirs
+}
+
 # Fills SYS_EXT_DIRS with each resolved system extensions dir. Split on ':' only: no glob expansion, and
 # -d '' so a newline inside an entry does not end the read. Runs in the main shell, so die stops the script
 # (a refusal inside a process substitution would only drop the entry).
@@ -549,7 +558,7 @@ fi
 if ((RESTORE)); then
     ((DRY_RUN)) || take_lock
     read_policy
-    load_system_ext_dirs   # under the lock, right before the checks that use them
+    resolve_ext_dirs   # under the lock, right before the checks that use them
     ((USER_DIR_ACTIVE)) || info 'note: allow-extension-installation is off; the Shell ignores the user extensions dir'
 
     # 1. the fork's uuid: deselecting it affects every location, so every copy must be this fork
@@ -587,7 +596,7 @@ info "built $UUID bundle ($(unzip -Z1 "$TMPD/bundle.zip" | wc -l) entries)"
 
 ((DRY_RUN)) || take_lock
 read_policy
-load_system_ext_dirs   # under the lock, right before the checks that use them
+resolve_ext_dirs   # under the lock, right before the checks that use them
 ((USER_DIR_ACTIVE)) || die 'org.gnome.shell allow-extension-installation is off: the Shell ignores the user extensions dir, so an installed fork would never load; nothing changed'
 
 # Ownership of every copy we would replace or shadow.

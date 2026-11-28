@@ -560,6 +560,30 @@ ln -sfn "$T/withorig2" "$T/sysL/gnome-shell/extensions"
 XDG_DATA_DIRS="$T/sysL:/usr/share" PATH=$RACE:$PATH inst --restore-original >"$T/out" 2>&1; rc=$?
 check "K4 control: the same setup without the retarget restores (stubs pass through)" test $rc -eq 0
 
+echo "=== 14. fix round 2 regressions"
+# L1: the user extensions dir is resolved under the lock. XDG_DATA_HOME is a symlink retargeted while the
+# lock is taken; the default extensions dir (no --extensions-dir) must follow the new target.
+datahome() { # XDG_DATA_HOME -> $T/dataA; $T/dataA and $T/dataB each have a gnome-shell/extensions dir
+    mkdir -p "$T/dataA/gnome-shell/extensions" "$T/dataB/gnome-shell/extensions"
+    ln -sfn "$T/dataA" "$T/dataL"
+    export XDG_DATA_HOME=$T/dataL
+    [[ $XDG_DATA_HOME == "$S"/* ]] || { echo "ENV GUARD FAILED"; exit 99; }
+}
+new_env; datahome; seed "['a@x', '$ORIG']" "[]"
+fixture "$REAL_ORIG" "$T/dataB/gnome-shell/extensions/$ORIG"
+guard; TEST_RACE=retarget-lock TEST_LINK=$T/dataL TEST_LINK_TO=$T/dataB PATH=$RACE:$PATH "$INSTALL" >"$T/out" 2>&1; rc=$?
+check "L1 install, XDG_DATA_HOME retargeted while taking the lock: ok (rc=$rc)" test $rc -eq 0
+check "L1 install: published into the new target, not the old one" bash -c "test -f '$T/dataB/gnome-shell/extensions/$FORK/extension.js' && test ! -e '$T/dataA/gnome-shell/extensions/$FORK'"
+check "L1 install: no stage dir left in either" bash -c "! ls -d $T/data[AB]/gnome-shell/extensions/.$FORK.stage.* 2>/dev/null"
+new_env; datahome; seed "['a@x', '$FORK']" "['$ORIG']"; before=$(lists)
+fixture "$REAL_ORIG" "$T/dataA/gnome-shell/extensions/$ORIG"
+guard; TEST_RACE=retarget-lock TEST_LINK=$T/dataL TEST_LINK_TO=$T/dataB PATH=$RACE:$PATH "$INSTALL" --restore-original >"$T/out" 2>&1; rc=$?
+check "L1 restore, XDG_DATA_HOME retargeted away from the original while taking the lock: refused (rc=$rc)" bash -c "test $rc -ne 0 && ! grep -q 'original OK' '$T/out'"
+check "L1 restore: lists unchanged" test "$(lists)" = "$before"
+ln -sfn "$T/dataA" "$T/dataL"
+guard; PATH=$RACE:$PATH "$INSTALL" --restore-original >"$T/out" 2>&1; rc=$?
+check "L1 control: without the retarget the same restore succeeds from the old target" bash -c "test $rc -eq 0 && grep -q 'original OK: $T/dataA/' '$T/out'"
+
 echo
 echo "RESULT: $PASS passed, $FAIL failed"
 if ((FAIL == 0)); then
