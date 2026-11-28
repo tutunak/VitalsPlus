@@ -18,7 +18,7 @@ Vitals Plus ([tutunak/VitalsPlus](https://github.com/tutunak/VitalsPlus)) is its
 
 Feature requests or bugs: [github.com/tutunak/VitalsPlus/issues](https://github.com/tutunak/VitalsPlus/issues).
 
-Publishing on extensions.gnome.org: what the rename did and what is still open is in [tools/RENAMING.md](tools/RENAMING.md).
+Publishing on extensions.gnome.org: what the rename did and how to submit is in [tools/RENAMING.md](tools/RENAMING.md).
 
 ## Installation
 
