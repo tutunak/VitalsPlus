@@ -5,8 +5,6 @@ import {
     ThresholdSource,
     colorThresholds,
     effectiveThresholds,
-    formatThreshold,
-    formatUsage,
     withWatchedKeys,
 } from '../../helpers/notify.js';
 import {equal, finish, test} from './assert.js';
@@ -187,14 +185,7 @@ test('tracker: non-finite readings and missing thresholds are ignored', () => {
     equal(run(empty, [99]), []);
 });
 
-// --- formatting and query keys -----------------------------------------------------
-
-test('format: threshold shown as configured, usage as whole percent', () => {
-    equal(formatThreshold(79.9), '79.9');
-    equal(formatThreshold(80), '80');
-    equal(formatUsage(79.95), 80);
-    equal(formatUsage(91.2), 91);
-});
+// --- query keys ---------------------------------------------------------------------
 
 test('withWatchedKeys: null stays null, sets are merged without mutating the input', () => {
     equal(withWatchedKeys(null, ['_memory_usage_']), null);

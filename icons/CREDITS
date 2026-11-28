@@ -1,0 +1,21 @@
+Icon credits
+
+icons/original/
+  voltage-symbolic.svg, fan-symbolic.svg: from the Freon extension,
+    https://github.com/UshakovVasilii/gnome-shell-extension-freon (GPL-2.0).
+  system-symbolic.svg, storage-symbolic.svg: from the Pop!_OS icon theme,
+    https://github.com/pop-os/icon-theme (CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/).
+  temperature-symbolic.svg: iconnice studio, https://www.iconfinder.com/iconnice
+  cpu-symbolic.svg, memory-symbolic.svg: DinosoftLabs, https://www.iconfinder.com/dinosoftlabs
+  network-symbolic.svg, network-download-symbolic.svg, network-upload-symbolic.svg: Yannick Lung,
+    https://www.iconfinder.com/yanlu
+
+icons/gnome/
+  battery-symbolic.svg, storage-symbolic.svg: GNOME Project, Adwaita icon theme,
+    https://gitlab.gnome.org/GNOME/adwaita-icon-theme (LGPL-3.0 or CC BY-SA 3.0 US).
+  memory-symbolic.svg, network-*.svg, swap-symbolic.svg, system-symbolic.svg, voltage-symbolic.svg:
+    GNOME Icon Development Kit, https://gitlab.gnome.org/Teams/Design/icon-development-kit (CC0).
+  fan-symbolic.svg: from the Freon extension, with mild modifications (GPL-2.0).
+  temperature-symbolic.svg, cpu-symbolic.svg: designed by daudix, https://github.com/daudix
+
+icons/flags/: flag-icons by Panayiotis Lipiridis, https://github.com/lipis/flag-icons (MIT, see flag-icons.LICENSE).

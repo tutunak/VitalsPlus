@@ -12,13 +12,7 @@ import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import {gettext as _} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 import {sensorCatalog} from './helpers/catalog.js';
-import {
-    Level,
-    LevelTracker,
-    effectiveThresholds,
-    formatThreshold,
-    formatUsage,
-} from './helpers/notify.js';
+import {Level, LevelTracker, effectiveThresholds} from './helpers/notify.js';
 
 // Shell 46 replaced the positional Source/Notification constructors with GObject properties,
 // showNotification() with addNotification() and setUrgency() with the urgency property.
@@ -28,11 +22,8 @@ const PROPERTY_API = SHELL_MAJOR >= 46;
 const ICON_DIR = '/icons/original/';
 const SOURCE_ICON = sensorCatalog['system']['icon'];
 
-// Sensors that can notify. Adding one needs an entry here, its schema keys
-// (<prefix>, <prefix>-source, <prefix>-warning, <prefix>-critical) and preference rows.
-// convert(raw, settings) returns the value in the unit its color thresholds use (as values.js
-// displays it, e.g. temperature honoring the `unit` setting); settingsKeys lists any extra
-// keys convert() reads, so changing them resets the sensor's state.
+// Sensors that can notify, each with the schema keys <prefix>, <prefix>-source, <prefix>-warning and
+// <prefix>-critical. convert() turns the raw reading into the unit its color thresholds use.
 export function watchedSensors() {
     return [
         {
@@ -41,7 +32,6 @@ export function watchedSensors() {
             colorsKey: 'memory-colors',
             icon: sensorCatalog['memory']['icon'],
             convert: raw => raw * 100,
-            settingsKeys: [],
             max: 100,
             margin: 5,
             warningTitle: _('Memory usage is high'),
@@ -65,7 +55,7 @@ export class Notifier {
             this._resetState(state);
 
             let keys = [entry.prefix, `${entry.prefix}-source`, `${entry.prefix}-warning`,
-                `${entry.prefix}-critical`, entry.colorsKey, ...(entry.settingsKeys ?? [])];
+                `${entry.prefix}-critical`, entry.colorsKey];
             for (let key of keys)
                 this._settings.connectObject(`changed::${key}`, () => this._resetState(state), this);
         }
@@ -104,7 +94,7 @@ export class Notifier {
         if (!Number.isFinite(value))
             return;
 
-        let converted = state.entry.convert(value, this._settings);
+        let converted = state.entry.convert(value);
         let level = state.tracker.update(converted);
         if (level !== Level.NONE)
             this._show(state, level, converted);
@@ -117,7 +107,7 @@ export class Notifier {
         let threshold = critical ? thresholds.critical : thresholds.warning;
         let title = critical ? entry.criticalTitle : entry.warningTitle;
         let body = (critical ? entry.criticalBody : entry.warningBody)
-            .format(formatUsage(value), formatThreshold(threshold));
+            .format(Math.round(value), threshold);
 
         // Replace, don't stack. Destroying the source's last notification makes the Shell
         // destroy the source too; the destroy handlers clear both references.

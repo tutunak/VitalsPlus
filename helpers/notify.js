@@ -128,16 +128,6 @@ export class LevelTracker {
     }
 }
 
-// Threshold as configured: 79.9 -> '79.9', 80 -> '80'.
-export function formatThreshold(threshold) {
-    return String(threshold);
-}
-
-// Usage as a whole percent.
-export function formatUsage(percent) {
-    return Math.round(percent);
-}
-
 // Closed-menu query filter plus the sensors that notifications watch.
 // null means "everything" (menu open) and stays null.
 export function withWatchedKeys(wantedKeys, watchedKeys) {
