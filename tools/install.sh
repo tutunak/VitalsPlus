@@ -13,6 +13,8 @@ PREVIOUS_URL='https://github.com/tutunak/Vitals'
 # Where the original and the previous uuid keep their settings. --migrate-settings reads it, never writes it.
 OLD_SCHEMA_ID='org.gnome.shell.extensions.vitals'
 OLD_SCHEMA_PATH='/org/gnome/shell/extensions/vitals/'
+# The lock file of the previous uuid's installer, kept so that its installer and this one never run at once.
+LOCK_NAME='vitals-fork-install.lock'
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 SCRIPT=$(basename "${BASH_SOURCE[0]}")
@@ -62,10 +64,13 @@ Install:
      it deletes the existing folder first.
   4. With --migrate-settings, copies your settings (below). Without it, says so in one line when
      $OLD_SCHEMA_PATH holds values and the Vitals Plus path holds none.
-  5. Checks the copies under the previous uuid again, then switches the selection in ONE gsettings
-     transaction on org.gnome.shell: Vitals Plus is added to enabled-extensions and removed from
-     disabled-extensions, the original the other way round, and the previous uuid, if it is in
-     enabled-extensions, moves to disabled-extensions. Other uuids keep their order. The result is
+  5. Resolves the extension dirs again (refusing if one now resolves elsewhere) and checks the copies
+     under the previous uuid again, then switches the selection in ONE gsettings transaction on
+     org.gnome.shell: Vitals Plus is added to enabled-extensions and removed from
+     disabled-extensions, the original the other way round, and the previous uuid is removed from
+     enabled-extensions and added to disabled-extensions if it is in enabled-extensions or a copy of
+     it is installed (a session mode can enable it without enabled-extensions). Other uuids keep
+     their order. The result is
      read back, then checked again from a separate process (a read-back in the writing process can
      come from its own cache even when the backend did not keep the write).
 
@@ -97,15 +102,16 @@ Options:
   --restore-original     first check that the original is installed and loadable (the copy the
                          Shell would load: user dir first, a system dir only if there is no
                          user copy; metadata, extension.js, Shell version, settings schema),
-                         then select it and deselect Vitals Plus and (if selected) the previous
-                         uuid in one transaction, verified from a separate process. Deletes nothing
+                         then select it and deselect Vitals Plus and the previous uuid (as in
+                         step 5) in one transaction, verified from a separate process. Deletes nothing
                          and never migrates settings. Every copy under Vitals Plus's uuid and under
                          the previous uuid (user and system dirs) must be ours (uuid and url).
                          The original's settings-schema must be a compiled schema with a fixed path
                          in its own schemas/ dir.
   -h, --help             this text
 
-Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/vitals-plus-install.lock).
+Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/$LOCK_NAME, the file the installer of
+the previous uuid locks too, so the two never change settings at the same time).
 
 Caveats:
   - dconf has no compare-and-swap. The read-back checks what was committed, but it cannot detect
@@ -118,12 +124,12 @@ Caveats:
     \$XDG_CONFIG_HOME/glib-2.0/settings/keyfile), GLib rewrites the whole settings file on apply.
     So from each writer's first read to its sync (the migration and the uuid selection alike)
     nothing else may write that file, including the previous uuid's or the original's preferences.
-    Before each write the script loads the file with GLib.KeyFile and refuses, leaving it as it is,
-    if it cannot be read or does not parse in full (GLib would rewrite it from the part before the
-    first bad line and drop the rest).
+    Before each write the script reads the file and refuses, leaving it as it is, if it cannot be
+    read, holds a NUL byte or does not parse in full with GLib.KeyFile (GLib would rewrite it from
+    what it parsed and drop the rest).
   - The script assumes no other tool changes installed extension folders during the run. It
-    checks the copies under the previous uuid again right before each selection change, but it
-    cannot lock them.
+    resolves the extension dirs and checks the copies under the previous uuid again right before
+    each selection change, but it cannot lock them.
 
 Refuses to run as root, and refuses an extensions dir (or a resolved system extensions dir)
 whose path contains a newline. Needs: zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock.
@@ -259,13 +265,23 @@ export function keyfileProblem() {
         return null;
     // The file of GLib's default keyfile backend (gio/gkeyfilesettingsbackend.c).
     const path = GLib.build_filenamev([GLib.get_user_config_dir(), 'glib-2.0', 'settings', 'keyfile']);
+    const refuse = why => `${path} ${why}; GLib would rewrite it from the part it parsed, so nothing is written. ` +
+        'Fix or move that file first';
+    let bytes;
     try {
-        new GLib.KeyFile().load_from_file(path, GLib.KeyFileFlags.NONE);
+        bytes = GLib.file_get_contents(path)[1];
     } catch (e) {
         if (e.matches?.(GLib.FileError, GLib.FileError.NOENT))
             return null;
-        return `${path} cannot be read or does not parse in full (${e.message}); GLib would rewrite it ` +
-            'from the part it parsed, so nothing is written. Fix or move that file first';
+        return refuse(`cannot be read (${e.message})`);
+    }
+    // GKeyFile accepts a NUL byte and drops the rest of that line, so the next write would lose it.
+    if (bytes.includes(0))
+        return refuse(`does not parse in full (a NUL byte at offset ${bytes.indexOf(0)})`);
+    try {
+        new GLib.KeyFile().load_from_bytes(new GLib.Bytes(bytes), GLib.KeyFileFlags.NONE);
+    } catch (e) {
+        return refuse(`does not parse in full (${e.message})`);
     }
     return null;
 }
@@ -279,13 +295,14 @@ import GLib from 'gi://GLib';
 import {programArgs, exit} from 'system';
 import {keyfileProblem} from './keyfile.js';
 
-// args: MODE TREE_UUID ORIGINAL_UUID PREVIOUS_UUID WANT_FILE [plan]
+// args: MODE TREE_UUID ORIGINAL_UUID PREVIOUS_UUID PREVIOUS_INSTALLED WANT_FILE [plan]
 //   MODE check    : schema present, both keys writable, the keyfile settings file (if used) parses
-//   MODE switch   : select the tree's uuid, deselect the original and (if selected) the previous uuid
-//   MODE restore  : select the original, deselect the tree's uuid and (if selected) the previous uuid
+//   MODE switch   : select the tree's uuid, deselect the original and the previous uuid (see below)
+//   MODE restore  : select the original, deselect the tree's uuid and the previous uuid (see below)
 //   MODE verify   : in a separate process after switch/restore: both lists equal the ones in WANT_FILE
-//   6th arg 'plan': read and print, change nothing
-const [mode, treeUuid, origUuid, prevUuid, wantFile, planOnly] = programArgs;
+//   PREVIOUS_INSTALLED '1': a copy of the previous uuid is installed (the caller checked it is ours)
+//   7th arg 'plan': read and print, change nothing
+const [mode, treeUuid, origUuid, prevUuid, prevInstalled, wantFile, planOnly] = programArgs;
 const SCHEMA = 'org.gnome.shell';
 const ENABLED = 'enabled-extensions';
 const DISABLED = 'disabled-extensions';
@@ -359,8 +376,10 @@ try {
     const disabled = settings.get_strv(DISABLED);
     let wantEnabled = ensure(without(enabled, off), on);
     let wantDisabled = ensure(without(disabled, on), off);
-    // The previous uuid is deselected only if it is selected: moved to disabled, as `gnome-extensions disable` does.
-    if (prevUuid && enabled.includes(prevUuid)) {
+    // The previous uuid goes to disabled when a copy is installed or it is in enabled: a session mode can enable it
+    // without enabled-extensions (js/ui/extensionSystem.js _getEnabledExtensions: mode list + user list, minus
+    // disabled-extensions). Never installed and not enabled: no entry, so new users get no stray uuid.
+    if (prevUuid && (prevInstalled === '1' || enabled.includes(prevUuid))) {
         wantEnabled = without(wantEnabled, prevUuid);
         wantDisabled = ensure(wantDisabled, prevUuid);
     }
@@ -414,14 +433,15 @@ import GLib from 'gi://GLib';
 import {programArgs, exit} from 'system';
 import {keyfileProblem} from './keyfile.js';
 
-// args: MODE NEW_DIR NEW_ID OLD_DIR OLD_ID
+// args: MODE NEW_DIR NEW_ID OLD_DIR OLD_ID SNAPSHOT
 //   scan   : print 'new N' (keys with a user value at the new path), then 'old KEY VALUE' per user value at
 //            the old path; reads only
 //   empty  : exit 0 if the new path holds no user value, 3 if it does (the last-moment guard, its own process)
-//   copy   : copy into the empty new path in one delay()/apply(); exit 0 copied, 3 skipped (the new path holds
-//            values), 4 nothing to copy, 1 failed (nothing applied)
-//   verify : in a separate process after copy: each key holds at the new path exactly its old user value
-const [mode, newDir, newId, oldDir, oldId] = programArgs;
+//   copy   : copy into the empty new path in one delay()/apply(), after saving what it sets to SNAPSHOT;
+//            exit 0 copied, 3 skipped (the new path holds values), 4 nothing to copy, 1 failed
+//   verify : in a separate process after copy: the new path holds exactly the values in SNAPSHOT and no other
+//            user value. The old path is not read again: it may have changed since the copy.
+const [mode, newDir, newId, oldDir, oldId, snapshotFile] = programArgs;
 const SKIPPED = 3;
 const NOTHING = 4;
 
@@ -453,6 +473,27 @@ const show = v => (v === null ? 'unset' : v.print(true));
 if (mode === 'empty')
     exit(userKeys(dst.settings).length ? SKIPPED : 0);
 
+if (mode === 'verify') {
+    let want;
+    try {
+        const snap = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(snapshotFile)[1]));
+        want = new Map(Object.entries(snap).map(([k, [type, text]]) =>
+            [k, GLib.Variant.parse(new GLib.VariantType(type), text, null, null)]));
+    } catch (e) {
+        fail(`cannot read what the copy set from ${snapshotFile}: ${e.message ?? e}`);
+    }
+    const bad = keys.filter(k => {
+        const w = want.get(k) ?? null, n = dst.settings.get_user_value(k);
+        return w === null ? n !== null : n === null || !n.equal(w);
+    });
+    if (bad.length || [...want.keys()].some(k => !keys.includes(k))) {
+        fail(`a separate process reads at ${dst.path} other values than the copy set (the settings backend did not keep it?):\n` +
+            bad.map(k => `  ${k}: set ${show(want.get(k) ?? null)}, read ${show(dst.settings.get_user_value(k))}`).join('\n'));
+    }
+    print(`verified from a separate process: ${want.size} value(s) at ${dst.path}`);
+    exit(0);
+}
+
 const src = open(oldDir, oldId);
 if (src.path === dst.path)
     fail(`the old and the new schema share the path ${dst.path}; nothing to migrate`);
@@ -462,19 +503,6 @@ if (mode === 'scan') {
     print(`new ${userKeys(dst.settings).length}`);
     for (const [k, v] of values)
         print(`old ${k} ${show(v)}`);
-    exit(0);
-}
-
-if (mode === 'verify') {
-    const bad = keys.filter(k => {
-        const o = src.settings.get_user_value(k), n = dst.settings.get_user_value(k);
-        return o === null ? n !== null : n === null || !n.equal(o);
-    });
-    if (bad.length) {
-        fail(`a separate process reads at ${dst.path} other values than at ${src.path} (the settings backend did not keep the copy?):\n` +
-            bad.map(k => `  ${k}: old ${show(src.settings.get_user_value(k))}, new ${show(dst.settings.get_user_value(k))}`).join('\n'));
-    }
-    print(`verified from a separate process: ${values.length} value(s) at ${dst.path}`);
     exit(0);
 }
 
@@ -521,6 +549,9 @@ try {
         dst.settings.revert();
         fail(problem);
     }
+    // What the verifier must find afterwards: these typed values, every other key of the schema unset.
+    GLib.file_set_contents(snapshotFile, JSON.stringify(Object.fromEntries(
+        values.map(([k, v]) => [k, [v.get_type_string(), v.print(false)]]))));
     dst.settings.apply();
     Gio.Settings.sync();
 } catch (e) {
@@ -563,12 +594,12 @@ write_helpers() {
 
 # gsettings_switch MODE [plan]: MODE check, switch, restore or verify (see switch.js)
 gsettings_switch() {
-    gjs -m "$TMPD/switch.js" "$1" "$UUID" "$ORIGINAL_UUID" "$PREVIOUS_UUID" "$TMPD/want-lists.json" "${2:-}"
+    gjs -m "$TMPD/switch.js" "$1" "$UUID" "$ORIGINAL_UUID" "$PREVIOUS_UUID" "$PREVIOUS_INSTALLED" "$TMPD/want-lists.json" "${2:-}"
 }
 
 # migrate_helper MODE: scan, copy or verify (see migrate.js)
 migrate_helper() {
-    gjs -m "$TMPD/migrate.js" "$1" "$TMPD/src/schemas" "$SCHEMA_ID" "$TMPD/oldschema" "$OLD_SCHEMA_ID"
+    gjs -m "$TMPD/migrate.js" "$1" "$TMPD/src/schemas" "$SCHEMA_ID" "$TMPD/oldschema" "$OLD_SCHEMA_ID" "$TMPD/migration.json"
 }
 
 # Opens a schema the way the Shell does for an extension (js/extensions/sharedInternals.js): from the
@@ -758,10 +789,12 @@ migration_plan() {
 # --- helpers on installed copies ----------------------------------------------------------------
 # Resolves the user extensions dir (EXT_DIR) and the system ones (SYS_EXT_DIRS). Called under the lock, right
 # before the checks that use them, so a symlink retargeted while the lock was awaited is seen.
+# resolve_ext_dirs [WHAT]: WHAT, for a refusal, says what was already done (default: nothing changed).
 resolve_ext_dirs() {
+    local done=${1:-nothing changed}
     # canon prints no trailing newline, so this command substitution loses nothing.
-    EXT_DIR=$(canon "$EXT_DIR_RAW") || die 'the extensions dir path contains a newline (or cannot be resolved); refusing'
-    load_system_ext_dirs
+    EXT_DIR=$(canon "$EXT_DIR_RAW") || die "the extensions dir path contains a newline (or cannot be resolved); refusing; $done"
+    load_system_ext_dirs "$done"
 }
 
 # Fills SYS_EXT_DIRS with each resolved system extensions dir. Split on ':' only: no glob expansion, and
@@ -769,13 +802,13 @@ resolve_ext_dirs() {
 # (a refusal inside a process substitution would only drop the entry).
 SYS_EXT_DIRS=()
 load_system_ext_dirs() {
-    local d dirs
+    local done=$1 d dirs
     SYS_EXT_DIRS=()
     IFS=: read -r -d '' -a dirs < <(printf '%s' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}") || true
     for d in "${dirs[@]}"; do
         [[ -n $d ]] || continue
         d=$(canon "$d/gnome-shell/extensions") \
-            || die "a system extensions dir from XDG_DATA_DIRS has a newline in its (resolved) path; refusing"
+            || die "a system extensions dir from XDG_DATA_DIRS has a newline in its (resolved) path; refusing; $done"
         [[ $d == "$EXT_DIR" ]] && continue
         SYS_EXT_DIRS+=("$d")
     done
@@ -811,14 +844,34 @@ check_fork_owned_everywhere() {
 # check_previous_owned_everywhere WHAT: every copy under the previous uuid (user and system dirs) carries the
 # previous uuid and url. Otherwise it is someone else's extension: stop, saying WHAT was already done. The
 # folders are only read.
+# Sets PREVIOUS_INSTALLED to 1 if there is such a copy (the selection change then disables the previous uuid).
+PREVIOUS_INSTALLED=0
 check_previous_owned_everywhere() {
     local done=$1 d
+    PREVIOUS_INSTALLED=0
     for d in "$EXT_DIR" "${SYS_EXT_DIRS[@]}"; do
         if [[ -e $d/$PREVIOUS_UUID || -L $d/$PREVIOUS_UUID ]]; then
             is_previous "$d/$PREVIOUS_UUID" \
                 || die "$d/$PREVIOUS_UUID is not the previous uuid of this extension (its metadata.json does not carry $PREVIOUS_UUID and $PREVIOUS_URL); lists unchanged; $done"
+            PREVIOUS_INSTALLED=1
         fi
     done
+}
+
+# recheck_before_switch WHAT: right before a selection transaction, resolve the configured extension dirs again (a
+# symlink may have been retargeted since the checks) and refuse if one resolves elsewhere now; then check the copies
+# under the previous uuid again in them. Reads only; a refusal says WHAT was already done.
+recheck_before_switch() {
+    local done=$1 user_then=$EXT_DIR i changed=0
+    local -a sys_then=("${SYS_EXT_DIRS[@]}")
+    resolve_ext_dirs "$done"
+    [[ $EXT_DIR == "$user_then" && ${#SYS_EXT_DIRS[@]} -eq ${#sys_then[@]} ]] || changed=1
+    for i in "${!sys_then[@]}"; do
+        [[ ${SYS_EXT_DIRS[i]-} == "${sys_then[i]}" ]] || changed=1
+    done
+    ((changed == 0)) \
+        || die "an extensions dir resolves elsewhere than when it was checked (a symlink was retargeted?); lists unchanged; $done"
+    check_previous_owned_everywhere "$done"
 }
 
 # The copy of a uuid the Shell would load: user dir first, a system dir only if there is no user copy.
@@ -834,8 +887,8 @@ find_loaded_copy() {
 take_lock() {
     local dir=${XDG_RUNTIME_DIR:-}
     [[ -n $dir && -d $dir ]] || die 'XDG_RUNTIME_DIR is not set; no place for the lock file'
-    exec 9>"$dir/vitals-plus-install.lock"
-    flock -w 30 9 || die "another $SCRIPT run holds $dir/vitals-plus-install.lock"
+    exec 9>"$dir/$LOCK_NAME"
+    flock -w 30 9 || die "another install.sh run (this one or the previous uuid's) holds $dir/$LOCK_NAME"
 }
 
 validate_bundle_dir() {
@@ -914,8 +967,8 @@ if ((RESTORE)); then
         info '+ gsettings transaction on org.gnome.shell (delay/apply, read back, verified from a separate process):'
         gsettings_switch restore plan
     else
+        recheck_before_switch 'nothing changed'   # dirs and the previous uuid again, right before the transaction
         check_fork_owned_everywhere
-        check_previous_owned_everywhere 'nothing changed'   # again, right before the transaction
         gsettings_switch restore || die 'the selection change failed; nothing else changed'
         gsettings_switch verify || die 'the selection change could not be verified from a separate process; nothing else changed'
         hint restore
@@ -1042,7 +1095,7 @@ else
     migration_hint
 fi
 
-check_previous_owned_everywhere "$DONE"   # again, right before the transaction
+recheck_before_switch "$DONE"   # dirs and the previous uuid again, right before the transaction
 gsettings_switch switch || die "the selection change failed; $DONE"
 gsettings_switch verify || die "the selection change could not be verified from a separate process; $DONE"
 hint switch

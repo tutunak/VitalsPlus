@@ -1,0 +1,9 @@
+#!/bin/bash
+# Test stub: TEST_RACE=retarget-version points the symlink TEST_LINK at TEST_LINK_TO when the installer asks for the
+# Shell version (restore does that after its first checks, before the selection change), then runs the real one.
+here=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=${PATH//"$here:"/} command -v gnome-shell) || { echo 'stub: no real gnome-shell' >&2; exit 127; }
+if [[ ${TEST_RACE:-} == retarget-version ]]; then
+    ln -sfn -- "$TEST_LINK_TO" "$TEST_LINK"
+fi
+exec "$real" "$@"

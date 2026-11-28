@@ -16,6 +16,10 @@ if [[ -n ${TEST_RACE:-} && ${1:-} == --strict && ${2:-} == */.*.stage.*/schemas 
             echo foreign >"$TEST_TARGET/extension.js" ;;
     esac
 fi
+# TEST_RACE=retarget-stage: after the ownership checks (while the staging dir is validated), point TEST_LINK at TEST_LINK_TO
+if [[ ${TEST_RACE:-} == retarget-stage && ${1:-} == --strict && ${2:-} == */.*.stage.*/schemas ]]; then
+    ln -sfn -- "$TEST_LINK_TO" "$TEST_LINK"
+fi
 # TEST_RACE=retarget: while the bundle is built (before the lock), point the symlink TEST_LINK at TEST_LINK_TO
 if [[ ${TEST_RACE:-} == retarget && ${1:-} == --strict && ${2:-} == */src/schemas ]]; then
     ln -sfn -- "$TEST_LINK_TO" "$TEST_LINK"

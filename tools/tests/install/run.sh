@@ -254,8 +254,9 @@ new_env
 inst --pack-only "$T/o" --restore-original >/dev/null 2>&1; check "pack-only + restore rejected" test $? -ne 0
 inst --bogus >/dev/null 2>&1; check "unknown arg rejected" test $? -ne 0
 inst --help >/dev/null 2>&1; check "--help exit 0" test $? -eq 0
-# lock: hold it, second run must wait/fail
-exec 8>"$XDG_RUNTIME_DIR/vitals-plus-install.lock"; flock 8
+# lock: the file the previous uuid's installer locks too. Hold it: a second run must wait.
+LOCKF=$XDG_RUNTIME_DIR/vitals-fork-install.lock
+exec 8>"$LOCKF"; flock 8
 seed "['a@x', '$ORIG']" "[]"
 ( timeout 60 "$INSTALL" --extensions-dir "$EXT" >"$T/lockout" 2>&1 & echo $! >"$T/lockpid"; wait ) &
 sleep 3
@@ -263,6 +264,18 @@ check "second run blocks while lock is held (nothing installed yet)" test ! -e "
 flock -u 8; exec 8>&-
 wait
 check "after release it completes" test -f "$EXT/$FORK/extension.js"
+exec 8>"$LOCKF"; flock 8; before=$(lists)
+( timeout 60 "$INSTALL" --extensions-dir "$EXT" --restore-original >"$T/lockout2" 2>&1 ) &
+sleep 3
+check "restore blocks on the same lock (lists unchanged meanwhile)" test "$(lists)" = "$before"
+flock -u 8; exec 8>&-
+wait
+check "after release restore completes: $(lists)" test "$(lists)" = "['a@x', '$ORIG'] | ['$FORK']"
+( exec 8>"$LOCKF"; flock 8; exec sleep 60 ) & holder=$!
+sleep 1
+kill "$holder"; wait "$holder" 2>/dev/null
+inst >"$T/out" 2>&1; rc=$?
+check "a lock holder that was killed releases the lock: the next run completes (rc=$rc)" test $rc -eq 0
 
 echo "=== 10. review round 1 regressions"
 # F1: a foreign dir with the staging prefix survives an install
@@ -683,16 +696,38 @@ TEST_FAULT=migrate-race PATH=$STUBS:$PATH inst --migrate-settings >"$T/out" 2>&1
 check "M7 a value written between the first and the last emptiness check: copy skipped (rc=$rc)" bash -c "test $rc -eq 0 && grep -q 'a value appeared' '$T/out' && ! grep -q '^copied ' '$T/out'"
 check "M7 that value survives alone" test "$(group "$NEWG")" = update-time=7
 check "M7 the old path is unchanged" test "$(group "$OLDG")" = "$old0"
+# The verification compares with what the copy set, not with the old path read again: a lost apply followed by a
+# reset of the old path must still fail, and a reset of the old path after a good copy must not.
+new_env; seed "['a@x', '$PREV']" "[]"; prev_copy "$EXT" "$PREVURL"; seed_old; before=$(lists)
+TEST_FAULT=apply-lost,old-reset PATH=$STUBS:$PATH inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M8 lost apply, old path reset before the verification: exit non-zero (rc=$rc)" bash -c "test $rc -ne 0 && grep -q 'other values than the copy set' '$T/out'"
+check "M8 lost apply: the old path was reset by the fault, the new path holds nothing" bash -c "test '$(group "$OLDG")' = not-a-vitals-plus-key=42 && test -z '$(group "$NEWG")'"
+check "M8 lost apply: the previous uuid is still selected" test "$(lists)" = "$before"
+new_env; seed "['a@x', '$PREV']" "[]"; prev_copy "$EXT" "$PREVURL"; seed_old
+TEST_FAULT=old-reset PATH=$STUBS:$PATH inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M8 good copy, old path reset before the verification: still verified (rc=$rc)" bash -c "test $rc -eq 0 && grep -q 'verified from a separate process: 4 value' '$T/out'"
+check "M8 good copy: the old path was reset by the fault" test "$(group "$OLDG")" = not-a-vitals-plus-key=42
+check "M8 good copy: the new path holds the copied values" test "$(group "$NEWG")" = "$MIGRATED"
+check "M8 good copy: switched: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['$ORIG', '$PREV']"
 
 echo "=== 16. the keyfile settings file must parse in full before any write"
-new_env; seed "['a@x', '$PREV']" "['$ORIG']"; prev_copy "$EXT" "$PREVURL"; seed_old
-printf 'this line is not a key file line\n[org/gnome/desktop/interface]\nclock-format='"'"'12h'"'"'\n' >>"$(kf)"
-k0=$(sha256sum <"$(kf)")
-for args in "--migrate-settings" "" "--restore-original"; do
-    # shellcheck disable=SC2086
-    inst $args >"$T/out" 2>&1; rc=$?
-    check "K1 malformed keyfile, '${args:-install}': refused (rc=$rc: $(grep -m1 '^error' "$T/out" | cut -c1-80 | sed "s#$S#<s>#g"))" bash -c "test $rc -ne 0 && grep -q 'does not parse in full' '$T/out'"
-    check "K1 '${args:-install}': settings file bytes untouched, nothing installed" bash -c "test '$k0' = \"\$(sha256sum <'$(kf)')\" && test ! -e '$EXT/$FORK'"
+# A line that is not a key file line, and a NUL byte (GKeyFile accepts it and drops the rest of that line), each
+# before another application's settings that a rewrite would lose.
+for bad in line nul; do
+    new_env; seed "['a@x', '$PREV']" "['$ORIG']"; prev_copy "$EXT" "$PREVURL"; seed_old
+    if [[ $bad == line ]]; then
+        printf 'this line is not a key file line\n[org/gnome/desktop/interface]\nclock-format='"'"'12h'"'"'\n' >>"$(kf)"
+    else
+        printf '[org/example/app]\nnote='"'"'before\0after'"'"'\n[org/example/other]\nk=1\n' >>"$(kf)"
+        grep -qaP '\x00' "$(kf)" || bad "K1 setup: no NUL in the fixture"
+    fi
+    k0=$(sha256sum <"$(kf)")
+    for args in "--migrate-settings" "" "--restore-original"; do
+        # shellcheck disable=SC2086
+        inst $args >"$T/out" 2>&1; rc=$?
+        check "K1 $bad, '${args:-install}': refused (rc=$rc: $(grep -m1 '^error' "$T/out" | cut -c1-80 | sed "s#$S#<s>#g"))" bash -c "test $rc -ne 0 && grep -q 'does not parse in full' '$T/out'"
+        check "K1 $bad, '${args:-install}': settings file bytes untouched, nothing installed" bash -c "test '$k0' = \"\$(sha256sum <'$(kf)')\" && test ! -e '$EXT/$FORK'"
+    done
 done
 new_env; seed "['a@x', '$ORIG']" "[]"; chmod 000 "$(kf)"
 inst >"$T/out" 2>&1; rc=$?
@@ -739,6 +774,43 @@ inst --migrate-settings >"$T/out" 2>&1; rc=$?
 check "P5 repeat after a verified copy whose switch was refused: exit 0, copy skipped (rc=$rc)" bash -c "test $rc -eq 0 && grep -q '^skip: ' '$T/out' && ! grep -q '^copied ' '$T/out'"
 check "P5 neither path rewritten: the old path as before, the new one as the first run copied it" bash -c "test \"\$1\" = \"\$2\" && test \"\$3\" = \"\$4\"" _ "$(group "$OLDG")" "$o1" "$(group "$NEWG")" "$MIGRATED"
 check "P5 switched now: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['$ORIG', '$PREV']"
+# An installed previous copy absent from both lists (a session mode could enable it) still goes to disabled-extensions.
+for where in user system; do
+    new_env; seed "['a@x', '$ORIG']" "['q@r']"
+    if [[ $where == user ]]; then d=$EXT; else d=$SYS/gnome-shell/extensions; fi
+    prev_copy "$d" "$PREVURL"
+    inst >"$T/out" 2>&1; rc=$?
+    check "P6 install, $where previous copy in neither list: exit 0 (rc=$rc)" test $rc -eq 0
+    check "P6 install, $where: the previous uuid is disabled: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['q@r', '$ORIG', '$PREV']"
+done
+new_env; seed "['a@x', '$FORK']" "['q@r']"; prev_copy "$EXT" "$PREVURL"
+inst --restore-original >"$T/out" 2>&1; rc=$?
+check "P6 restore, previous copy in neither list: exit 0 (rc=$rc)" test $rc -eq 0
+check "P6 restore: the previous uuid is disabled: $(lists)" test "$(lists)" = "['a@x', '$ORIG'] | ['q@r', '$FORK', '$PREV']"
+# An extensions dir symlink retargeted after the first checks (onto a dir with a foreign previous copy) is refused
+# by the late check: lists unchanged, the output says what was already done.
+retarget_setup() { # system dir $T/sysL/gnome-shell/extensions -> $T/clean; $T/foreignsys holds a foreign previous copy
+    mkdir -p "$T/sysL/gnome-shell" "$T/clean" "$T/foreignsys"
+    ln -s "$T/clean" "$T/sysL/gnome-shell/extensions"
+    prev_copy "$T/foreignsys" https://example.com/foreign
+}
+new_env; seed "['a@x', '$PREV']" "[]"; retarget_setup; before=$(lists)
+TEST_RACE=retarget-stage TEST_LINK=$T/sysL/gnome-shell/extensions TEST_LINK_TO=$T/foreignsys XDG_DATA_DIRS="$T/sysL:/usr/share" \
+    PATH=$RACE:$PATH inst >"$T/out" 2>&1; rc=$?
+check "P7 install, system dir retargeted after the first checks: refused (rc=$rc)" bash -c "test $rc -ne 0 && grep -q 'resolves elsewhere' '$T/out' && grep -q 'already done: bundle published' '$T/out'"
+check "P7 install, system dir: lists unchanged" test "$(lists)" = "$before"
+new_env; datahome; seed "['a@x', '$PREV']" "[]"; before=$(lists)
+guard; TEST_RACE=retarget-stage TEST_LINK=$T/dataL TEST_LINK_TO=$T/dataB PATH=$RACE:$PATH "$INSTALL" >"$T/out" 2>&1; rc=$?
+check "P7 install, user dir retargeted after the first checks: refused (rc=$rc)" bash -c "test $rc -ne 0 && grep -q 'resolves elsewhere' '$T/out' && grep -q 'already done: bundle published at $T/dataA/' '$T/out'"
+check "P7 install, user dir: lists unchanged" test "$(lists)" = "$before"
+new_env; seed "['a@x', '$PREV']" "['$ORIG']"; retarget_setup; before=$(lists)
+TEST_RACE=retarget-version TEST_LINK=$T/sysL/gnome-shell/extensions TEST_LINK_TO=$T/foreignsys XDG_DATA_DIRS="$T/sysL:/usr/share" \
+    PATH=$RACE:$PATH inst --restore-original >"$T/out" 2>&1; rc=$?
+check "P7 restore, system dir retargeted after the first checks: refused (rc=$rc)" bash -c "test $rc -ne 0 && grep -q 'resolves elsewhere' '$T/out'"
+check "P7 restore: lists unchanged" test "$(lists)" = "$before"
+ln -sfn "$T/clean" "$T/sysL/gnome-shell/extensions"
+XDG_DATA_DIRS="$T/sysL:/usr/share" PATH=$RACE:$PATH inst --restore-original >"$T/out" 2>&1; rc=$?
+check "P7 control: the same restore without the retarget succeeds (stubs pass through)" test $rc -eq 0
 
 echo "=== 18. the selection is verified from a separate process"
 # The backend keeps the selection write in the writer's cache only: the writer's own read-back passes, the
