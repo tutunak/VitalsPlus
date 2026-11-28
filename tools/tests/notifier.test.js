@@ -42,7 +42,7 @@ if (source.includes('resource:///'))
 const tmpDir = GLib.dir_make_tmp('vitals-notifier-XXXXXX');
 const tmpFile = GLib.build_filenamev([tmpDir, 'notifier.js']);
 GLib.file_set_contents(tmpFile, source);
-const {Notifier} = await import(GLib.filename_to_uri(tmpFile, null));
+const {Notifier, watchedSensors} = await import(GLib.filename_to_uri(tmpFile, null));
 GLib.unlink(tmpFile);
 GLib.rmdir(tmpDir);
 
@@ -50,7 +50,9 @@ class FakeSettings {
     constructor(values) {
         this.values = {
             'memory-notify': true, 'memory-notify-source': 1, 'memory-notify-warning': 80,
-            'memory-notify-critical': 90, 'memory-colors': [], ...values,
+            'memory-notify-critical': 90, 'memory-colors': [],
+            'temperature-notify': true, 'temperature-notify-source': 0, 'temperature-notify-warning': 80,
+            'temperature-notify-critical': 90, 'temperature-colors': [], 'unit': 0, ...values,
         };
         this.handlers = [];
     }
@@ -87,12 +89,33 @@ class FakeSettings {
 const extension = {metadata: {name: 'Vitals Test Name'}, path: '/ext'};
 const KEY = '_memory_usage_';
 
-function setup(values = {}) {
+function setup(values = {}, sensors = undefined) {
     events.length = 0;
     Main.messageTray.sources.length = 0;
     let settings = new FakeSettings(values);
-    return {settings, notifier: new Notifier(extension, settings)};
+    return {settings, notifier: new Notifier(extension, settings, sensors)};
 }
+
+// A test-only registry entry shaped like a future temperature sensor: raw millidegrees,
+// compared in the unit the panel shows (values.js: /1000, then Fahrenheit when unit == 1).
+const TEMP_KEY = '_temperature_cpu_';
+const temperatureEntry = {
+    key: TEMP_KEY,
+    prefix: 'temperature-notify',
+    colorsKey: 'temperature-colors',
+    icon: 'temperature-symbolic.svg',
+    convert: (raw, settings) => {
+        let celsius = raw / 1000;
+        return settings.get_int('unit') === 1 ? 9 / 5 * celsius + 32 : celsius;
+    },
+    settingsKeys: ['unit'],
+    max: Infinity,
+    margin: 5,
+    warningTitle: 'Temperature is high',
+    criticalTitle: 'Temperature is critical',
+    warningBody: '%d° (warning at %s°).',
+    criticalBody: '%d° (critical at %s°).',
+};
 
 function live() {
     return Main.messageTray.sources.flatMap(s => s.notifications);
@@ -223,6 +246,46 @@ test('destroy removes the source and its notification and disconnects settings',
 
 test('destroy without any notification is safe', () => {
     let {notifier} = setup();
+    notifier.destroy();
+    equal(Main.messageTray.sources.length, 0);
+});
+
+test('shipped registry is memory only', () => {
+    equal(watchedSensors().map(e => e.key), [KEY]);
+    equal(watchedSensors()[0].settingsKeys, []);
+});
+
+test('converter gets the live settings: 85 C hits a 180 F breakpoint only in Fahrenheit mode', () => {
+    let {settings, notifier} = setup({'temperature-colors': ['180 1 0 0']}, [temperatureEntry]);
+    notifier.onReading(TEMP_KEY, 85000);
+    equal(live().length, 0, 'Celsius: 85 < 180');
+    settings.set('unit', 1);
+    notifier.onReading(TEMP_KEY, 85000);
+    equal(live().map(n => n.title), ['Temperature is critical']);
+    equal(live()[0].body, '185° (critical at 180°).');
+    notifier.destroy();
+});
+
+test('Celsius breakpoints compare in Celsius; a unit change resets the state', () => {
+    let {settings, notifier} = setup({'temperature-colors': ['70 0 1 0', '80 1 0 0']}, [temperatureEntry]);
+    notifier.onReading(TEMP_KEY, 85000);
+    equal(live().map(n => n.title), ['Temperature is critical']);
+    notifier.onReading(TEMP_KEY, 86000);
+    equal(events.filter(e => e[0] === 'add-notification').length, 1, 'no repeat');
+    settings.set('unit', 1); // 86 C = 186.8 F, above both breakpoints; state was reset
+    notifier.onReading(TEMP_KEY, 86000);
+    equal(events.filter(e => e[0] === 'add-notification').length, 2, 'notifies again after reset');
+    equal(live().length, 1, 'replaced, not stacked');
+    notifier.destroy();
+});
+
+test('memory and a test entry share one source; each keeps its own notification', () => {
+    let {notifier} = setup({'temperature-colors': ['80 1 0 0']}, [...watchedSensors(), temperatureEntry]);
+    notifier.onReading(KEY, 0.95);
+    notifier.onReading(TEMP_KEY, 90000);
+    equal(Main.messageTray.sources.length, 1);
+    equal(live().map(n => n.title).sort(), ['Memory usage is critical', 'Temperature is critical']);
+    equal(notifier.watchedKeys(), [KEY, TEMP_KEY]);
     notifier.destroy();
     equal(Main.messageTray.sources.length, 0);
 });

@@ -27,14 +27,18 @@ const SOURCE_ICON = sensorCatalog['system']['icon'];
 
 // Sensors that can notify. Adding one needs an entry here, its schema keys
 // (<prefix>, <prefix>-source, <prefix>-warning, <prefix>-critical) and preference rows.
-function watchedSensors() {
+// convert(raw, settings) returns the value in the unit its color thresholds use (as values.js
+// displays it, e.g. temperature honoring the `unit` setting); settingsKeys lists any extra
+// keys convert() reads, so changing them resets the sensor's state.
+export function watchedSensors() {
     return [
         {
             key: '_memory_usage_',
             prefix: 'memory-notify',
             colorsKey: 'memory-colors',
             icon: sensorCatalog['memory']['icon'],
-            toPercent: value => value * 100,
+            convert: raw => raw * 100,
+            settingsKeys: [],
             max: 100,
             margin: 5,
             warningTitle: _('Memory usage is high'),
@@ -46,19 +50,19 @@ function watchedSensors() {
 }
 
 export class Notifier {
-    constructor(extension, settings) {
+    constructor(extension, settings, sensors = watchedSensors()) {
         this._extension = extension;
         this._settings = settings;
         this._source = null;
         this._states = new Map();
 
-        for (let entry of watchedSensors()) {
+        for (let entry of sensors) {
             let state = {entry, tracker: new LevelTracker(entry.margin), notification: null};
             this._states.set(entry.key, state);
             this._resetState(state);
 
             let keys = [entry.prefix, `${entry.prefix}-source`, `${entry.prefix}-warning`,
-                `${entry.prefix}-critical`, entry.colorsKey];
+                `${entry.prefix}-critical`, entry.colorsKey, ...(entry.settingsKeys ?? [])];
             for (let key of keys)
                 this._settings.connectObject(`changed::${key}`, () => this._resetState(state), this);
         }
@@ -97,20 +101,20 @@ export class Notifier {
         if (!Number.isFinite(value))
             return;
 
-        let percent = state.entry.toPercent(value);
-        let level = state.tracker.update(percent);
+        let converted = state.entry.convert(value, this._settings);
+        let level = state.tracker.update(converted);
         if (level !== Level.NONE)
-            this._show(state, level, percent);
+            this._show(state, level, converted);
     }
 
-    _show(state, level, percent) {
+    _show(state, level, value) {
         let {entry} = state;
         let critical = level === Level.CRITICAL;
         let thresholds = state.tracker.thresholds;
         let threshold = critical ? thresholds.critical : thresholds.warning;
         let title = critical ? entry.criticalTitle : entry.warningTitle;
         let body = (critical ? entry.criticalBody : entry.warningBody)
-            .format(formatUsage(percent), formatThreshold(threshold));
+            .format(formatUsage(value), formatThreshold(threshold));
 
         // Replace, don't stack. Destroying the source's last notification makes the Shell
         // destroy the source too; the destroy handlers clear both references.
