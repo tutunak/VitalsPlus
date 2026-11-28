@@ -81,9 +81,10 @@ your own there keeps its default. It copies only when the Vitals Plus path holds
 for any key; otherwise it skips with a message and the install goes on. It never writes the old path.
 Right before applying, it checks again from a separate process that the Vitals Plus path is still
 empty, and skips if a value appeared. After applying it checks the result from a separate process; a
-failed or unverified copy stops the script before the selection changes, so the old extension stays
-selected and both paths keep their values. Run again after a copy, it finds the Vitals Plus path
-holding values, copies nothing and goes on to the switch. With --dry-run it lists what it would copy.
+failed or unverified copy stops the script before the selection changes, so the selection stays as it
+was and the old path keeps its values (the Vitals Plus path may already hold the copy).
+Run again after a copy, it finds the Vitals Plus path holding values, copies nothing and goes on
+to the switch. With --dry-run it lists what it would copy.
 
 The switch is pending until a fresh Shell: the Shell discovers extensions installed to disk
 (as this script does) only at startup, and reloads code it already loaded only in a new

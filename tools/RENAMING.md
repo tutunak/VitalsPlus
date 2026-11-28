@@ -1,6 +1,6 @@
 # The rename to Vitals Plus, and what is open before an extensions.gnome.org (EGO) submission
 
-Until this rename the fork differed from upstream only in `metadata.json` (uuid `vitals-fork@tutunak.github.io`,
+In identity, until this rename the fork differed from upstream only in `metadata.json` (uuid `vitals-fork@tutunak.github.io`,
 name "Vitals (fork)", url `https://github.com/tutunak/Vitals`) and its GType names; it kept upstream's settings
 schema, gettext domain, CSS classes and status-area role. The rename gave it an identity of its own, to be
 published from `https://github.com/tutunak/VitalsPlus` and later on EGO.
@@ -72,10 +72,12 @@ of this tree:
     tools/install.sh --migrate-settings
 
 - It refuses, changing nothing, if a copy under the previous uuid (user or system extensions dir) carries another url.
+  The same check runs again right before the selection changes; a refusal there leaves the selection unchanged, but
+  the published bundle and any copied settings stay, and the message says so.
 - It publishes Vitals Plus, copies the settings from `/org/gnome/shell/extensions/vitals/` (used by the original and
   the previous uuid) to the new path if the new path is still empty, verifies the copy from a separate process, then
   in one transaction selects Vitals Plus and deselects the original and the previous uuid, and verifies that from a
-  separate process too. A failed or unverified step stops before the selection changes. Details: `--help`.
+  separate process too. A failed or unverified copy stops before the selection changes; a selection that fails its check exits non-zero. Details: `--help`.
 - `tools/install.sh --restore-original` selects the original and deselects both Vitals Plus and the previous uuid
   (the previous uuid and the original register the same status-area role, `vitalsMenu`).
 - The script never deletes the old fork's folder. Once Vitals Plus works, delete

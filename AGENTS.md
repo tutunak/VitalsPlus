@@ -52,7 +52,7 @@ GJS caches loaded modules. **Code changes require a new gnome-shell process**, n
 - X11: Alt+F2 → `restart`, then enable. Wayland sessions cannot restart in-place; log out.
 - Logs: `journalctl -f -o cat /usr/bin/gnome-shell`. Use `console.debug` / `warn` / `error`; keep volume low (journal is system-wide). `SHELL_DEBUG=backtrace-warnings` adds JS stacks. Looking Glass: Alt+F2 → `lg`.
 
-Local clone: compile schemas after schema edits (`glib-compile-schemas --strict schemas/`). See README for develop-branch install.
+Local clone: compile schemas after schema edits (`glib-compile-schemas --strict schemas/`). Install from a checkout with `tools/install.sh` (README, Installation).
 
 ## Code in this repo
 

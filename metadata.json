@@ -1,5 +1,5 @@
 {
-  "description": "A glimpse into your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats. This is a one stop shop to monitor all of your vital sensors. Uses asynchronous polling to provide a smooth user experience. Can show a desktop notification when memory usage crosses a warning or critical threshold. Feature requests or bugs? Please use https://github.com/tutunak/VitalsPlus/issues. A fork of Vitals by corecoding.",
+  "description": "A glimpse into your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats. This is a one stop shop to monitor all of your vital sensors. Uses asynchronous polling to provide a smooth user experience. Can show a desktop notification when memory usage crosses a warning or critical threshold. The network section can show your public IP address, looked up online (api.ipify.org by default; can be turned off in the preferences). Feature requests or bugs? Please use https://github.com/tutunak/VitalsPlus/issues. A fork of Vitals by corecoding.",
   "gettext-domain": "vitals-plus",
   "name": "Vitals Plus",
   "settings-schema": "org.gnome.shell.extensions.vitals-plus",
