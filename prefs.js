@@ -16,7 +16,7 @@ import {
     sensorKeyBelongsToColorPage,
     sensorKeyFromTypeLabel,
 } from './helpers/colors.js';
-import {effectiveThresholds, formatThreshold} from './helpers/notify.js';
+import {effectiveThresholds} from './helpers/notify.js';
 import * as SensorsModule from './sensors.js';
 
 const SENSOR_DISCOVERY_SETTLE_SECONDS = 2;
@@ -414,18 +414,16 @@ class Settings {
     }
 
     _notify_subtitle({warning, critical, origin}) {
-        let w = warning === null ? null : formatThreshold(warning);
-        let c = formatThreshold(critical);
         if (origin === 'fallback')
             return _('No color thresholds above 0%; using the custom values below');
         if (origin === 'colors') {
-            return w === null
-                ? _('Critical at %s%% (from Threshold Colors)').format(c)
-                : _('Warning at %s%%, critical at %s%% (from Threshold Colors)').format(w, c);
+            return warning === null
+                ? _('Critical at %s%% (from Threshold Colors)').format(critical)
+                : _('Warning at %s%%, critical at %s%% (from Threshold Colors)').format(warning, critical);
         }
-        return w === null
-            ? _('Critical at %s%%').format(c)
-            : _('Warning at %s%%, critical at %s%%').format(w, c);
+        return warning === null
+            ? _('Critical at %s%%').format(critical)
+            : _('Warning at %s%%, critical at %s%%').format(warning, critical);
     }
 
     // Subtitle shows the thresholds in effect; custom spin rows are only sensitive while they apply.

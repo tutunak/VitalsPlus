@@ -120,18 +120,45 @@ of this tree:
   - [x] The fork's own code is GPL-2.0-or-later (owner's decision, 2026-11-28): SPDX and copyright lines in the new
         files, a copyright line next to upstream's in `sensors.js` and `values.js`, a "License" section in `README.md`.
   - [ ] The inherited code: `LICENSE` is the GPL-2.0 text, and upstream's README does not say whether "or later"
-        applies. The audit task decides it; until then keep upstream's headers and `LICENSE` as they are.
-- [ ] **`shell-version`**: `["45" … "51"]`. EGO allows stable releases plus at most one development release and no
-      future versions: check that 51 is released (or the current development release) on the submission day, and
-      test on the versions listed.
-- [ ] **`shexli`** on the release zip: run the workflow by hand, or locally `pip install shexli "tree-sitter<0.26"`
-      and `shexli vitals-plus.zip`. Upload the workflow's zip (no `gschemas.compiled`, `.po`, `.pot` or `tools/`),
-      not `tools/install.sh --pack-only` output, which includes `gschemas.compiled` for local installs.
+        applies. Audit of 2026-11-28: no upstream file says "or later" (`git grep` at `6803448`), GitHub reports
+        upstream's licence as GPL-2.0, `sensors.js` and `values.js` carry a BSD-3-Clause notice. GPL-2.0-only,
+        GPL-2.0-or-later and BSD are all compatible with GNOME Shell's GPL-2.0-or-later, and upstream ships on EGO
+        under the same terms, so EGO's licensing rule is met either way. Whether "or later" applies to upstream's
+        code only upstream can say; until then keep upstream's headers and `LICENSE` as they are.
+  - [ ] Icon artwork: the zip now ships `icons/CREDITS` (the README's icon credits with the licences found
+        upstream: Pop!_OS icon theme CC BY-SA 4.0, Adwaita LGPL-3.0 or CC BY-SA 3.0, Icon Development Kit CC0,
+        Freon GPL-2.0) next to `icons/flags/flag-icons.LICENSE` (MIT). The three modified Freon icons
+        (`original/fan`, `original/voltage`, `gnome/fan`) carry GPL-2.0 §2(a) change notices with dates from
+        `git log --follow`, as an XML comment after the `<svg>` tag; whoever changes one of them adds the date. Still open: the terms of the iconfinder
+        icons (`original/` temperature, cpu, memory, network) and daudix's icons are not recorded in the repo;
+        `original/battery`, `original/gpu` and `gnome/gpu` have no credit at all; CC BY-SA 4.0 is not
+        GPL-2.0-compatible for code (artwork is commonly accepted, but EGO has not been asked).
+- [ ] **`shell-version`**: `["45" … "51"]`, all stable (gnome-shell tag `51.0` is dated 2026-09-14). Checked on
+      2026-11-28: the headless e2e check (`tools/e2e/run.py`) passes on Shell 50.6, the notification code was read
+      against `js/ui/messageTray.js` at 45.0, 46.0 and 51.0. 45, 46, 47, 48, 49 and 51 were not run. Test those
+      before submitting, or narrow the list (an owner decision).
+- [x] **`shexli`** on the release zip (shexli 0.2.1, 2026-11-28): one finding, EGO-M-004 on `shell-version`. It is
+      shexli's own limit, not a metadata error: 0.2.1 treats every major version above 50 as a future release
+      (`shexli/analyzer/rules/metadata.py`, `if major > 50`), and 51 is released. Nothing else reported. Upload the
+      workflow's zip (no `gschemas.compiled`, `.po`, `.pot` or `tools/`), not `tools/install.sh --pack-only`
+      output, which includes `gschemas.compiled` for local installs.
 - [ ] **Screenshots** for the EGO page (the README's `howtouse.gif` is upstream's demo).
-- [ ] **"Not AI-generated" review**: EGO rejects submissions that look machine-generated (unnecessary code,
-      inconsistent style, imaginary APIs, prompts in comments). The submitter must be able to explain every line
-      uploaded, including code written with AI help; review and trim before submitting.
+- [x] **"Not AI-generated" review** (2026-11-28): the fork's shipped changes since `6803448` were read for
+      unnecessary code, comments that narrate or instruct, style that differs from upstream and APIs missing in
+      Shell 45-51. Trimmed: two one-line format helpers in `helpers/notify.js`, the unused `settingsKeys` hook in
+      `notifier.js`, the token object in `sensors.js` `_queryMemory` (a boolean does the same). The MessageTray
+      calls in `notifier.js` match gnome-shell 45.0, 46.0 and 51.0. The submitter must still be able to explain
+      every line uploaded.
 - [ ] The About text is untranslated in every locale until translators update it.
+
+## Submitting
+
+1. Build the zip with the workflow (Actions, "Build Release Asset", "Run workflow"), or by hand from a clean checkout
+   of `master`: compile each `locale/*/LC_MESSAGES/vitals-plus.po` with `msgfmt` as the workflow does, then run the
+   workflow's `zip vitals-plus.zip -r * -x …` command.
+2. Run `shexli vitals-plus.zip` (`pip install shexli "tree-sitter<0.26"`). Only the EGO-M-004 note above is expected.
+3. Log in at <https://extensions.gnome.org/upload/> and upload `vitals-plus.zip`.
+4. The screenshot for the EGO page is the owner's step (above).
 
 Review guidelines: <https://gjs.guide/extensions/review-guidelines/review-guidelines.html>. Re-check for each
 submission: everything created in `enable()` is undone in `disable()`; no GTK in the Shell process and no St/Clutter in
