@@ -22,7 +22,7 @@ import {Notifier} from './notifier.js';
 let vitalsMenu;
 
 var VitalsMenuButton = GObject.registerClass({
-    GTypeName: 'VitalsMenuButton',
+    GTypeName: 'VitalsForkMenuButton',
 }, class VitalsMenuButton extends PanelMenu.Button {
     _init(extensionObject) {
         super._init(Clutter.ActorAlign.FILL);

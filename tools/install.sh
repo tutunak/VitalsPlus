@@ -50,9 +50,10 @@ Install:
      added to enabled-extensions and removed from disabled-extensions, the original the
      other way round. Other uuids keep their order. The result is read back and checked.
 
-The switch is pending until a fresh Shell: both copies register the same GTypes, so they
-cannot run in one Shell process. The running Shell turns the original off at once; the fork
-appears after you log out and back in (Wayland) or press Alt+F2, r (X11).
+The switch is pending until a fresh Shell: the Shell discovers extensions installed to disk
+(as this script does) only at startup, and reloads code it already loaded only in a new
+process. The running Shell turns the original off at once; the fork appears after you log
+out and back in (Wayland) or press Alt+F2, r (X11).
 
 A staging dir left behind by a killed run (.<uuid>.stage.*) is reported but never deleted
 automatically; this script deletes only the staging dir it created itself.
@@ -525,7 +526,7 @@ hint() {
     if [[ $1 == switch ]]; then
         cat <<EOF
 
-Pending: the fork runs only in a fresh Shell (both copies register the same GTypes).
+Pending: the fork runs only in a fresh Shell (the Shell finds extensions installed to disk at startup).
 The running Shell switches the original off at once, so the top bar shows no Vitals until then.
   Wayland: log out and back in.
   X11:     press Alt+F2, type r, Enter.

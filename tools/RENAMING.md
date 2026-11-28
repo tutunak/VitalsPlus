@@ -70,10 +70,10 @@ Why and what was checked (2026-11-28, before publishing re-check all of it):
 | `.po`/`.mo`/`.pot` names | `locale/*/LC_MESSAGES/vitals.po`, `vitals.mo`, `locale/vitals.pot` | rename to `<domain>.po/.mo/.pot` (`git mv`); `tools/install.sh` already uses the domain from `metadata.json` |
 | `.po`/`.pot` references | `locale/vitals.pot:24,48,…`, `locale/*/LC_MESSAGES/vitals.po:21,45,…` (`org.gnome.shell.extensions.vitals.gschema.xml:N` source comments) | regenerate: `xgettext`/Poedit for the `.pot`, then `msgmerge -U` each `.po` |
 | status-area role | `extension.js:678` (`'vitalsMenu'`) | unique string; `addToStatusArea` throws if the role is taken |
-| GTypeName `VitalsMenuButton` | `extension.js:23` (class `extension.js:22`) | unique name; a clash makes `registerClass` fail if the original is loaded in the same Shell |
-| GTypeName `Sensors` | `sensors.js:42` | same; the name is generic, prefix it |
-| GTypeName `Values` | `values.js:45` | same |
-| `MenuItem` (no GTypeName) | `menuItem.js:6` | GJS generates `Gjs_MenuItem`; add an explicit prefixed `GTypeName` so it cannot collide |
+| GTypeName `VitalsForkMenuButton` | `extension.js:25` | done for the fork (was `VitalsMenuButton`, which clashed with the original in one Shell); rename the prefix to the new name |
+| GTypeName `VitalsForkSensors` | `sensors.js:42` | same (was `Sensors`) |
+| GTypeName `VitalsForkValues` | `values.js:45` | same (was `Values`) |
+| GTypeName `VitalsForkMenuItem` | `menuItem.js:7` | same (had none, so GJS generated `Gjs_MenuItem`) |
 | CSS classes `vitals-*` | `stylesheet.css:1-35`, `extension.js:55,121,125,203,259,274,481`, generator `tools/icon-spacing.py:64,79` | optional rename, needed only if both copies can ever run together: the Shell loads every extension's stylesheet into one theme, so equal class names share rules. Rename in all three places together |
 | preferences class | `prefs.js:847` (`VitalsPrefs`) | cosmetic, separate process; rename for consistency |
 | module-level `vitalsMenu` | `extension.js:20,676-683` | cosmetic |
