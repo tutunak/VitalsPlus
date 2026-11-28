@@ -118,7 +118,14 @@ def load(path):
 cmd = sys.argv[1]
 if cmd == 'get':                      # get FILE KEY -> string value, empty if not a string
     v = load(sys.argv[2]).get(sys.argv[3])
-    print(v if isinstance(v, str) else '')
+    if not isinstance(v, str):
+        v = ''
+    # Bash command substitution drops trailing newlines (and NULs), so a value with control characters
+    # would reach the checks as a different string than the Shell sees: refuse such values.
+    if any(ord(c) < 32 or ord(c) == 127 for c in v):
+        sys.stderr.write('%s: "%s" contains a control character\n' % (sys.argv[2], sys.argv[3]))
+        sys.exit(1)
+    print(v)
 elif cmd == 'same':                   # same FILE UUID URL -> exit 0 if both match and are non-empty
     m = load(sys.argv[2])
     ok = (isinstance(m.get('uuid'), str) and m.get('uuid') == sys.argv[3] and sys.argv[3] != ''
@@ -334,6 +341,7 @@ SCHEMA_ID=$(pyjson get "$META" settings-schema) || die "cannot read settings-sch
     || die "uuid in $META is the original's ($ORIGINAL_UUID); this script never touches the original"
 [[ -n $URL ]] || die "url in $META is empty"
 [[ -n $DOMAIN ]] || die "gettext-domain in $META is empty"
+[[ -n $SCHEMA_ID ]] || die "settings-schema in $META is missing, empty or not a string"
 
 # --- zip build ----------------------------------------------------------------------------------
 # Same file set as .github/workflows/main.yml, except schemas/gschemas.compiled is included.
@@ -350,6 +358,10 @@ build_zip() {
             cp -a -- "$e" "$src/"
         done
     )
+    # A symlink in the payload could make the compile steps below write outside the temp tree.
+    local link
+    link=$(find "$src" -type l -print -quit)
+    [[ -z $link ]] || die "the working tree contains a symlink (${link#"$src"/}); refusing to build"
     # Compile catalogs the way the workflow does, then drop the sources.
     for po in "$src"/locale/*/LC_MESSAGES/"$DOMAIN".po; do
         [[ -e $po ]] || continue
@@ -381,14 +393,16 @@ pyjson_stdin() {
 }
 
 # --- helpers on installed copies ----------------------------------------------------------------
+# Prints each system extensions dir NUL-terminated (a path may contain a newline). Split on ':' only:
+# no glob expansion, and -d '' so a newline inside a path does not end the read.
 system_ext_dirs() {
     local d dirs
-    IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"   # split only, no globbing
+    IFS=: read -r -d '' -a dirs < <(printf '%s' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}") || true
     for d in "${dirs[@]}"; do
         [[ -n $d ]] || continue
         d=$(realpath -m -- "$d/gnome-shell/extensions")
         [[ $d == "$EXT_DIR" ]] && continue
-        printf '%s\n' "$d"
+        printf '%s\0' "$d"
     done
 }
 
@@ -404,13 +418,14 @@ read_policy() {
     if [[ $v == false ]]; then USER_DIR_ACTIVE=0; fi
 }
 
-# Every copy under the fork's uuid the Shell could load (user dir only when it is active) must be this fork.
+# Every copy under the fork's uuid must be this fork. The user copy counts even when the policy makes the
+# Shell ignore the user dir: a copy loaded earlier in this session keeps running until the next login.
 check_fork_owned_everywhere() {
     local d
-    if ((USER_DIR_ACTIVE)) && [[ -e $EXT_DIR/$UUID ]]; then
+    if [[ -e $EXT_DIR/$UUID ]]; then
         is_this_fork "$EXT_DIR/$UUID" || die "$EXT_DIR/$UUID is not this fork (uuid and url differ); not touching the selection"
     fi
-    while IFS= read -r d; do
+    while IFS= read -r -d '' d; do
         if [[ -e $d/$UUID ]]; then
             is_this_fork "$d/$UUID" || die "$d/$UUID is not this fork (uuid and url differ); not touching the selection"
         fi
@@ -421,7 +436,7 @@ check_fork_owned_everywhere() {
 find_loaded_copy() {
     local uuid=$1 d
     if ((USER_DIR_ACTIVE)) && [[ -d $EXT_DIR/$uuid ]]; then printf '%s\n' "$EXT_DIR/$uuid"; return 0; fi
-    while IFS= read -r d; do
+    while IFS= read -r -d '' d; do
         if [[ -d $d/$uuid ]]; then printf '%s\n' "$d/$uuid"; return 0; fi
     done < <(system_ext_dirs)
     return 1
@@ -471,7 +486,10 @@ EOF
 if [[ -n $PACK_ONLY ]]; then
     mkdir -p -- "$PACK_ONLY"
     build_zip "$TMPD/bundle.zip"
-    mv -f -- "$TMPD/bundle.zip" "$PACK_ONLY/$UUID.shell-extension.zip"
+    if [[ -d $PACK_ONLY/$UUID.shell-extension.zip ]]; then
+        die "$PACK_ONLY/$UUID.shell-extension.zip is a directory; not overwriting it"
+    fi
+    mv -f -T -- "$TMPD/bundle.zip" "$PACK_ONLY/$UUID.shell-extension.zip"
     info "wrote $PACK_ONLY/$UUID.shell-extension.zip"
     exit 0
 fi
@@ -493,7 +511,8 @@ if ((RESTORE)); then
     pyjson validate "$orig/metadata.json" "$ORIGINAL_UUID" "$major" \
         || die "original at $orig is not loadable (metadata.json); lists unchanged"
     [[ -f $orig/extension.js ]] || die "original at $orig has no extension.js; lists unchanged"
-    orig_schema=$(pyjson get "$orig/metadata.json" settings-schema)
+    orig_schema=$(pyjson get "$orig/metadata.json" settings-schema) \
+        || die "original at $orig: unreadable or malformed settings-schema; lists unchanged"
     [[ -n $orig_schema ]] || die "original at $orig declares no settings-schema (missing or not a string); lists unchanged"
     check_schema "$orig/schemas" "$orig_schema" \
         || die "original at $orig: schema $orig_schema cannot be opened from $orig/schemas; lists unchanged"
@@ -527,7 +546,7 @@ if [[ -e $TARGET ]]; then
     [[ -d $TARGET ]] || die "$TARGET exists and is not a directory"
     is_this_fork "$TARGET" || die "$TARGET exists but is not this fork (uuid and url differ); not touching it"
 fi
-while IFS= read -r d; do
+while IFS= read -r -d '' d; do
     if [[ -e $d/$UUID ]]; then
         is_this_fork "$d/$UUID" || die "$d/$UUID would be shadowed but is not this fork; not touching anything"
     fi
