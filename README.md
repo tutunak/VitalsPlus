@@ -1,7 +1,7 @@
 Vitals Plus
 ====================================
 
-A fork of [Vitals by corecoding](https://github.com/corecoding/Vitals).
+By Dmitrii Kotov (tutunak), based on [Vitals](https://github.com/corecoding/Vitals) by corecoding.
 
 Vitals Plus is a GNOME Shell extension for displaying your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats in your GNOME Shell's top menu bar. This is a one stop shop to monitor all of your vital sensors. It uses asynchronous polling to provide a smooth user experience.
 
@@ -9,12 +9,12 @@ Vitals Plus is a GNOME Shell extension for displaying your computer's temperatur
 
 ## This fork
 
-Vitals Plus ([tutunak/VitalsPlus](https://github.com/tutunak/VitalsPlus)) is a fork of [corecoding/Vitals](https://github.com/corecoding/Vitals). It is its own extension: uuid `vitals-plus@tutunak.github.io`, settings at `/org/gnome/shell/extensions/vitals-plus/`, gettext domain `vitals-plus`. It shares no settings, type names or top-bar slot with the original, and updates of the original never overwrite it.
+Vitals Plus ([tutunak/VitalsPlus](https://github.com/tutunak/VitalsPlus)) is its own extension: uuid `vitals-plus@tutunak.github.io`, settings at `/org/gnome/shell/extensions/vitals-plus/`, gettext domain `vitals-plus`. It shares no settings, type names or top-bar slot with the original, and updates of the original never overwrite it.
 
-**Differs from upstream:**
+**Differs from the original:**
 
-- Memory usage notifications, requested in [corecoding/Vitals#617](https://github.com/corecoding/Vitals/issues/617): a desktop notification when memory usage crosses a warning or critical threshold.
-- The public IP lookup uses api.ipify.org by default instead of the upstream author's server. "Core Coding" is still a choice in the preferences.
+- Memory usage notifications: a desktop notification when memory usage crosses a warning or critical threshold.
+- The public IP lookup uses MyIP.com or ipify (default).
 
 Feature requests or bugs: [github.com/tutunak/VitalsPlus/issues](https://github.com/tutunak/VitalsPlus/issues).
 
@@ -72,9 +72,11 @@ Switch to the original as above (or turn Vitals Plus off in the Extensions app),
 
 ## Credits
 
-Vitals Plus is a fork of [Vitals](https://github.com/corecoding/Vitals) by corecoding (Chris Monahan). From the original README:
+Vitals Plus is based on [Vitals](https://github.com/corecoding/Vitals) by corecoding (Chris Monahan), which began as a fork of [gnome-shell-extension-freon](https://github.com/UshakovVasilii/gnome-shell-extension-freon).
 
-> Vitals was originally forked from [gnome-shell-extension-freon](https://github.com/UshakovVasilii/gnome-shell-extension-freon). I was having trouble finding an up to date, resource friendly and fully featured system monitoring tool. My biggest pet peeve was random system delays because of I/O blocking polls, and thus, the idea for Vitals was born! It has been refactored several times over, so most of the code is new or different.
+## License
+
+Vitals Plus is distributed under the GNU GPL (see [LICENSE](LICENSE)). Code from Vitals is (c) Chris Monahan and contributors, under the terms in `LICENSE` and the BSD-style notices in `sensors.js` and `values.js`. Changes and additions by Dmitrii Kotov (tutunak) since the fork are licensed GPL-2.0-or-later.
 
 ## Icons
 
@@ -93,7 +95,7 @@ Vitals Plus is a fork of [Vitals](https://github.com/corecoding/Vitals) by corec
 * (temperature | cpu)-symbolic.svg - designed by [daudix](https://github.com/daudix).
 
 ## Disclaimer
-Sensor data is obtained from the system using hwmon and GTop. Core Coding and the authors of Vitals and Vitals Plus are not responsible for improperly represented data. No warranty expressed or implied.
+Sensor data is obtained from the system using hwmon and GTop. The authors of Vitals Plus are not responsible for improperly represented data. No warranty expressed or implied.
 
 ## Development Commands
 

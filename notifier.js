@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Dmitrii Kotov (tutunak)
+
 /* Desktop notifications when a watched sensor crosses a threshold (shell process only). */
 
 import Gio from 'gi://Gio';

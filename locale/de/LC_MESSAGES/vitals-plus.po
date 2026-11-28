@@ -117,26 +117,15 @@ msgstr "Menü immer zentrieren"
 msgid "About"
 msgstr "Über"
 
-# Added a \n so "Donate" will be in a new line
 #: prefs.ui:394
-#, fuzzy
-#| msgid ""
-#| "Feature requests or bugs? Please visit <a "
-#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
-#| "warranty, expressed or implied. <a "
-#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
-#| "useful."
 msgid ""
+"Vitals Plus by <a href=\"https://github.com/tutunak\">Dmitrii Kotov "
+"(tutunak)</a>, based on <a "
+"href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
 "Feature requests or bugs? Please visit <a "
-"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
-"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
-"No warranty, expressed or implied."
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. No "
+"warranty, expressed or implied."
 msgstr ""
-"Funktionsanfrage oder Bugs? Besuche: <a href=\"https://github.com/corecoding/"
-"Vitals/issues\">GitHub</a>. Keine Garantie, weder ausdrücklich noch "
-"stillschweigend.\n"
-" <a href=\"https://corecoding.com/donate.php\">Spenden</a>, wenn es dir "
-"gefällt."
 
 #: prefs.ui:421
 msgid "Sensors"

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Dmitrii Kotov (tutunak)
+
 /* Threshold notification core shared by the shell notifier, prefs and tests.
    No toolkit imports: this module must load in both processes and in plain gjs. */
 
