@@ -402,6 +402,18 @@
     <property name="step-increment">1</property>
     <property name="page-increment">15</property>
   </object>
+  <object class="GtkAdjustment" id="memory-notify-warning-adjustment">
+    <property name="lower">1</property>
+    <property name="upper">99</property>
+    <property name="step-increment">1</property>
+    <property name="page-increment">5</property>
+  </object>
+  <object class="GtkAdjustment" id="memory-notify-critical-adjustment">
+    <property name="lower">2</property>
+    <property name="upper">100</property>
+    <property name="step-increment">1</property>
+    <property name="page-increment">5</property>
+  </object>
 
   <!-- General -->
   <object class="AdwPreferencesPage" id="general-page">
@@ -668,6 +680,83 @@
                   <item translatable="yes">Binary</item>
                   <item translatable="yes">Decimal</item>
                 </items>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="AdwPreferencesGroup">
+        <property name="title" translatable="yes">Notifications</property>
+        <property name="margin-start">10</property>
+        <property name="margin-end">10</property>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Notify on high usage</property>
+            <property name="activatable-widget">memory-notify</property>
+            <child type="suffix">
+              <object class="GtkSwitch" id="memory-notify">
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow" id="memory-notify-source-row">
+            <property name="title" translatable="yes">Thresholds</property>
+            <property name="activatable-widget">memory-notify-source</property>
+            <child type="suffix">
+              <object class="GtkComboBoxText" id="memory-notify-source">
+                <property name="valign">center</property>
+                <items>
+                  <item translatable="yes">Color thresholds</item>
+                  <item translatable="yes">Custom</item>
+                </items>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Warning at</property>
+            <property name="activatable-widget">memory-notify-warning</property>
+            <child type="suffix">
+              <object class="GtkSpinButton" id="memory-notify-warning">
+                <property name="valign">center</property>
+                <property name="climb-rate">1</property>
+                <property name="digits">0</property>
+                <property name="numeric">True</property>
+                <property name="snap-to-ticks">True</property>
+                <property name="adjustment">memory-notify-warning-adjustment</property>
+              </object>
+            </child>
+            <child type="suffix">
+              <object class="GtkLabel">
+                <property name="label">%</property>
+                <property name="valign">center</property>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="AdwActionRow">
+            <property name="title" translatable="yes">Critical at</property>
+            <property name="activatable-widget">memory-notify-critical</property>
+            <child type="suffix">
+              <object class="GtkSpinButton" id="memory-notify-critical">
+                <property name="valign">center</property>
+                <property name="climb-rate">1</property>
+                <property name="digits">0</property>
+                <property name="numeric">True</property>
+                <property name="snap-to-ticks">True</property>
+                <property name="adjustment">memory-notify-critical-adjustment</property>
+              </object>
+            </child>
+            <child type="suffix">
+              <object class="GtkLabel">
+                <property name="label">%</property>
+                <property name="valign">center</property>
               </object>
             </child>
           </object>

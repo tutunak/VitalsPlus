@@ -16,9 +16,15 @@ import {
     sensorKeyBelongsToColorPage,
     sensorKeyFromTypeLabel,
 } from './helpers/colors.js';
+import {effectiveThresholds, formatThreshold} from './helpers/notify.js';
 import * as SensorsModule from './sensors.js';
 
 const SENSOR_DISCOVERY_SETTLE_SECONDS = 2;
+
+// Notification rows per sensor page; keys and ranges match notifier.js.
+const NOTIFY_PREFS = {
+    memory: {page: 'memory', prefix: 'memory-notify', colorsKey: 'memory-colors', sensorKey: '_memory_usage_', max: 100},
+};
 
 class Settings {
     constructor(extensionObject) {
@@ -48,6 +54,7 @@ class Settings {
         this._discoveredSensorsByPage = {};
         this._sensors = null;
         this._sensorDiscoveryTimeoutId = 0;
+        this._notifySettingsIds = [];
         this._bind_sensor_page_gates();
         this._bind_settings();
         this._start_sensor_discovery();
@@ -76,6 +83,9 @@ class Settings {
             this._sensors.destroy();
             this._sensors = null;
         }
+        for (let id of this._notifySettingsIds)
+            this._settings.disconnect(id);
+        this._notifySettingsIds = [];
     }
 
     _start_sensor_discovery() {
@@ -218,7 +228,11 @@ class Settings {
             'temperature': { toggle: 'show-temperature', widgets: ['unit'] },
             'voltage': { toggle: 'show-voltage', widgets: [] },
             'fan': { toggle: 'show-fan', widgets: [] },
-            'memory': { toggle: 'show-memory', widgets: ['memory-measurement'] },
+            'memory': {
+                toggle: 'show-memory',
+                widgets: ['memory-measurement', 'memory-notify', 'memory-notify-source'],
+                afterSync: (memoryEnabled) => this._sync_notify_rows(NOTIFY_PREFS.memory, memoryEnabled),
+            },
             'processor': { toggle: 'show-processor', widgets: ['include-static-info', 'include-processor-cores', 'use-processor-cpufreq'] },
             'system': { toggle: 'show-system', widgets: ['monitor-cmd'] },
             'network': {
@@ -309,7 +323,7 @@ class Settings {
                         'network-public-ip-show-flag', 'show-battery', 'fixed-widths',
                         'hide-icons', 'menu-centered', 'include-static-info',
                         'include-processor-cores', 'use-processor-cpufreq',
-                        'show-gpu', 'include-static-gpu-info' ];
+                        'show-gpu', 'include-static-gpu-info', 'memory-notify' ];
 
         for (let key in sensors) {
             let sensor = sensors[key];
@@ -333,7 +347,7 @@ class Settings {
         sensors = [
             'position-in-panel', 'unit', 'network-speed-format', 'network-speed-unit',
             'memory-measurement', 'storage-measurement', 'battery-slot', 'icon-style',
-            'network-public-ip-provider'
+            'network-public-ip-provider', 'memory-notify-source'
         ];
         for (let key in sensors) {
             let sensor = sensors[key];
@@ -374,6 +388,70 @@ class Settings {
             });
         }
 
+        for (let page in NOTIFY_PREFS)
+            this._bind_notify_settings(NOTIFY_PREFS[page]);
+    }
+
+    _notify_thresholds(info) {
+        return effectiveThresholds({
+            source: this._settings.get_int(`${info.prefix}-source`),
+            colors: this._settings.get_strv(info.colorsKey),
+            warning: this._settings.get_int(`${info.prefix}-warning`),
+            critical: this._settings.get_int(`${info.prefix}-critical`),
+            sensorKey: info.sensorKey,
+            max: info.max,
+        });
+    }
+
+    _notify_subtitle({warning, critical, origin}) {
+        let w = warning === null ? null : formatThreshold(warning);
+        let c = formatThreshold(critical);
+        if (origin === 'fallback')
+            return _('No color thresholds above 0%; using the custom values below');
+        if (origin === 'colors') {
+            return w === null
+                ? _('Critical at %s%% (from Threshold Colors)').format(c)
+                : _('Warning at %s%%, critical at %s%% (from Threshold Colors)').format(w, c);
+        }
+        return w === null
+            ? _('Critical at %s%%').format(c)
+            : _('Warning at %s%%, critical at %s%%').format(w, c);
+    }
+
+    // Subtitle shows the thresholds in effect; custom spin rows are only sensitive while they apply.
+    _sync_notify_rows(info, pageEnabled) {
+        let thresholds = this._notify_thresholds(info);
+        this.builder.get_object(`${info.prefix}-source-row`).set_subtitle(this._notify_subtitle(thresholds));
+
+        // 'custom' or 'fallback': the custom values are the ones in effect
+        let sensitive = pageEnabled && this._settings.get_boolean(info.prefix) && thresholds.origin !== 'colors';
+        this._set_dependent_widgets_sensitive([`${info.prefix}-warning`, `${info.prefix}-critical`], sensitive);
+    }
+
+    _bind_notify_settings(info) {
+        let warning = this.builder.get_object(`${info.prefix}-warning`);
+        let critical = this.builder.get_object(`${info.prefix}-critical`);
+        warning.set_value(this._settings.get_int(`${info.prefix}-warning`));
+        critical.set_value(this._settings.get_int(`${info.prefix}-critical`));
+
+        // keep warning below critical: moving one past the other pushes the other along
+        warning.connect('value-changed', () => {
+            let value = Math.round(warning.get_value());
+            if (Math.round(critical.get_value()) <= value)
+                critical.set_value(value + 1);
+            this._settings.set_int(`${info.prefix}-warning`, value);
+        });
+        critical.connect('value-changed', () => {
+            let value = Math.round(critical.get_value());
+            if (Math.round(warning.get_value()) >= value)
+                warning.set_value(value - 1);
+            this._settings.set_int(`${info.prefix}-critical`, value);
+        });
+
+        let sync = () => this._sync_sensor_page_sensitivity(info.page);
+        for (let key of [info.prefix, `${info.prefix}-source`, `${info.prefix}-warning`, `${info.prefix}-critical`, info.colorsKey])
+            this._notifySettingsIds.push(this._settings.connect(`changed::${key}`, sync));
+        sync();
     }
 
     // Runtime matching is `value >= threshold` (see values.js), so each band is

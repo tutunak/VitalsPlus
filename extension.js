@@ -16,6 +16,8 @@ import {Extension, gettext as _} from 'resource:///org/gnome/shell/extensions/ex
 import * as Values from './values.js';
 import * as MenuItem from './menuItem.js';
 import * as SensorCatalog from './helpers/catalog.js';
+import {withWatchedKeys} from './helpers/notify.js';
+import {Notifier} from './notifier.js';
 
 let vitalsMenu;
 
@@ -46,6 +48,7 @@ var VitalsMenuButton = GObject.registerClass({
 
         this._sensors = new Sensors.Sensors(this._settings, this._sensorIcons, _);
         this._values = new Values.Values(this._settings, this._sensorIcons);
+        this._notifier = new Notifier(extensionObject, this._settings);
         this._menuLayout = new St.BoxLayout({
             clip_to_allocation: true,
             x_align: Clutter.ActorAlign.START,
@@ -570,6 +573,8 @@ var VitalsMenuButton = GObject.registerClass({
         // panel labels only when closed — `_default_icon_` is in _hotItems, not _hotLabels
         // empty set still queries so dwell-based sensors keep warm baselines
         let wantedKeys = this.menu.isOpen ? null : new Set(Object.keys(this._hotLabels));
+        // sensors with notifications on are read even when not pinned
+        wantedKeys = withWatchedKeys(wantedKeys, this._notifier.watchedKeys());
 
         this._sensors.query((label, value, type, format) => {
             // async reads can resolve after disable(); the panel widgets are gone by then
@@ -604,6 +609,9 @@ var VitalsMenuButton = GObject.registerClass({
                 // group headers are not menu rows; formatting 'disabled' yields NaN
                 return;
             }
+
+            // before returnIfDifferent, which drops readings whose raw value did not change
+            this._notifier.onReading(key, value);
 
             // add/initialize any gpu groups that we haven't added yet
             if (typeKey.startsWith('gpu') && typeKey !== 'gpu#1') {
@@ -659,6 +667,8 @@ var VitalsMenuButton = GObject.registerClass({
         this._destroyed = true;
         this._destroyTimer();
         this._sensors.destroy();
+        this._notifier.destroy();
+        this._notifier = null;
 
         this._settings.disconnectObject(this);
         this.menu.disconnectObject(this);
