@@ -185,8 +185,14 @@ export const Sensors = GObject.registerClass({
     }
 
     _queryMemory(callback) {
+        // overlapping refreshes must not deliver an older reading after a newer one
+        // (memory notifications track rising/falling levels), so keep one read in flight
+        if (this._memoryReadPending) return;
+        this._memoryReadPending = true;
+
         // check memory info
         new FileModule.File('/proc/meminfo').read().then(lines => {
+            this._memoryReadPending = false;
             let m = Object.fromEntries([...lines.matchAll(/^(\w+):\s+(\d+)/gm)].map(x => [x[1], +x[2]]));
             let total = m.MemTotal || 0, avail = m.MemAvailable || 0, swapTotal = m.SwapTotal || 0;
             let swapFree = m.SwapFree || 0, cached = m.Cached || 0, memFree = m.MemFree || 0;
@@ -207,7 +213,9 @@ export const Sensors = GObject.registerClass({
             this._returnValue(callback, 'Swap Free', swapFree, 'memory', 'memory');
             this._returnValue(callback, 'Swap Used', swapUsed, 'memory', 'memory');
             this._returnValue(callback, 'Swap Usage', swapUtilized, 'memory', 'percent');
-        }).catch(err => { });
+        }).catch(err => {
+            this._memoryReadPending = false;
+        });
     }
 
     _queryProcessor(callback, dwell) {

@@ -195,6 +195,29 @@
       <summary>Memory usage color thresholds</summary>
       <description>Color rules matched against memory usage percentage. Entries are "threshold r g b" or "threshold r g b sensor:&lt;key&gt;". Unknown sensor keys are ignored.</description>
     </key>
+    <key name="memory-notify" type="b">
+      <default>false</default>
+      <summary>Notify on high memory usage</summary>
+      <description>Show a desktop notification when memory usage crosses the warning or critical threshold.</description>
+    </key>
+    <key name="memory-notify-source" type="i">
+      <default>0</default>
+      <range min="0" max="1"/>
+      <summary>Memory notification thresholds</summary>
+      <description>0: the two highest memory color thresholds (highest is critical), or the custom values when none is usable. 1: the custom values.</description>
+    </key>
+    <key name="memory-notify-warning" type="i">
+      <default>80</default>
+      <range min="1" max="100"/>
+      <summary>Memory usage warning threshold</summary>
+      <description>Custom warning threshold in percent of memory in use. Ignored when it is not below the critical threshold.</description>
+    </key>
+    <key name="memory-notify-critical" type="i">
+      <default>90</default>
+      <range min="1" max="100"/>
+      <summary>Memory usage critical threshold</summary>
+      <description>Custom critical threshold in percent of memory in use.</description>
+    </key>
     <key name="processor-colors" type="as">
       <default>[]</default>
       <summary>Processor usage color thresholds</summary>
