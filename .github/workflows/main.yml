@@ -1,6 +1,6 @@
 name: Build Release Asset
 
-# Run by hand only (Actions tab, "Run workflow"): pushing to main creates no release.
+# Run by hand only (Actions tab, "Run workflow"): pushing to master creates no release.
 on:
   workflow_dispatch:
 

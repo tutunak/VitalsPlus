@@ -47,7 +47,7 @@ Why this name (checked 2026-11-28; re-check before submitting):
   The preferences sidebar title is the extension's `name` from `metadata.json`, set at runtime in `prefs.js`.
 - Donations: `.github/FUNDING.yml` deleted, donate line dropped from `README.md`.
 - `.github/ISSUE_TEMPLATE/`: the contact link and the checkboxes point at this fork's README, not upstream's wiki.
-- Release workflow (`.github/workflows/main.yml`): runs only by hand (`workflow_dispatch`); pushing to `main`
+- Release workflow (`.github/workflows/main.yml`): runs only by hand (`workflow_dispatch`); pushing to `master`
   creates no release. It compiles `vitals-plus.po` and builds, lints (`shexli`) and uploads `vitals-plus.zip`.
   Tags still derive from `metadata.json` `version`.
 - `tools/e2e/run.py` reads the gettext domain from `metadata.json` and compiles every `<domain>.mo` itself; committed
