@@ -127,7 +127,9 @@ of this tree:
         code only upstream can say; until then keep upstream's headers and `LICENSE` as they are.
   - [ ] Icon artwork: the zip now ships `icons/CREDITS` (the README's icon credits with the licences found
         upstream: Pop!_OS icon theme CC BY-SA 4.0, Adwaita LGPL-3.0 or CC BY-SA 3.0, Icon Development Kit CC0,
-        Freon GPL-2.0) next to `icons/flags/flag-icons.LICENSE` (MIT). Still open: the terms of the iconfinder
+        Freon GPL-2.0) next to `icons/flags/flag-icons.LICENSE` (MIT). The three modified Freon icons
+        (`original/fan`, `original/voltage`, `gnome/fan`) carry GPL-2.0 §2(a) change notices with dates from
+        `git log --follow`, as an XML comment after the `<svg>` tag; whoever changes one of them adds the date. Still open: the terms of the iconfinder
         icons (`original/` temperature, cpu, memory, network) and daudix's icons are not recorded in the repo;
         `original/battery`, `original/gpu` and `gnome/gpu` have no credit at all; CC BY-SA 4.0 is not
         GPL-2.0-compatible for code (artwork is commonly accepted, but EGO has not been asked).
