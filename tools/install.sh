@@ -17,6 +17,7 @@ PACK_ONLY=''
 RESTORE=0
 TMPD=''
 STAGE=''
+STAGE_ID=''   # device:inode of the staging dir this run created (a rename keeps it)
 
 usage() {
     cat <<EOF
@@ -98,11 +99,20 @@ run() {
 
 cleanup() {
     local rc=$?
-    # STAGE holds the new copy if publishing never happened, or the old copy after the exchange.
-    if [[ -n $STAGE && -d $STAGE ]]; then rm -rf -- "$STAGE"; fi
+    # Delete STAGE only while it still is the dir this run staged. After an exchange it holds whatever was at
+    # the target, which is kept for the user to check (it may be someone else's extension).
+    if [[ -n $STAGE ]] && [[ -e $STAGE || -L $STAGE ]]; then
+        if is_staged_copy "$STAGE"; then
+            rm -rf -- "$STAGE"
+        else
+            printf 'note: kept %s: it is not the copy this run staged (it came from the target); check it by hand\n' "$STAGE" >&2
+        fi
+    fi
     if [[ -n $TMPD && -d $TMPD ]]; then rm -rf -- "$TMPD"; fi
     exit "$rc"
 }
+# is_staged_copy PATH: PATH is the very dir this run staged (not a symlink, same device and inode)
+is_staged_copy() { [[ -n $STAGE_ID && ! -L $1 && -d $1 && $(stat -c '%d:%i' -- "$1") == "$STAGE_ID" ]]; }
 trap cleanup EXIT
 
 # --- JSON helper (stdlib python) ------------------------------------------------------------
@@ -436,6 +446,7 @@ pyjson_stdin() {
 SYS_EXT_DIRS=()
 load_system_ext_dirs() {
     local d dirs
+    SYS_EXT_DIRS=()
     IFS=: read -r -d '' -a dirs < <(printf '%s' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}") || true
     for d in "${dirs[@]}"; do
         [[ -n $d ]] || continue
@@ -534,12 +545,11 @@ if [[ -n $PACK_ONLY ]]; then
     exit 0
 fi
 
-load_system_ext_dirs
-
 # --- restore original ---------------------------------------------------------------------------
 if ((RESTORE)); then
     ((DRY_RUN)) || take_lock
     read_policy
+    load_system_ext_dirs   # under the lock, right before the checks that use them
     ((USER_DIR_ACTIVE)) || info 'note: allow-extension-installation is off; the Shell ignores the user extensions dir'
 
     # 1. the fork's uuid: deselecting it affects every location, so every copy must be this fork
@@ -577,6 +587,7 @@ info "built $UUID bundle ($(unzip -Z1 "$TMPD/bundle.zip" | wc -l) entries)"
 
 ((DRY_RUN)) || take_lock
 read_policy
+load_system_ext_dirs   # under the lock, right before the checks that use them
 ((USER_DIR_ACTIVE)) || die 'org.gnome.shell allow-extension-installation is off: the Shell ignores the user extensions dir, so an installed fork would never load; nothing changed'
 
 # Ownership of every copy we would replace or shadow.
@@ -638,22 +649,28 @@ for old in "$EXT_DIR/.$UUID.stage."*; do
 done
 
 STAGE=$(mktemp -d "$EXT_DIR/.$UUID.stage.XXXXXX")
+STAGE_ID=$(stat -c '%d:%i' -- "$STAGE")
 chmod 755 "$STAGE"
 unzip -q "$TMPD/bundle.zip" -d "$STAGE"
 validate_bundle_dir "$STAGE"
 
 # Publish with one rename. The mode follows the ownership check above: whatever appeared at TARGET since
 # then must not be replaced (first install) or deleted (reinstall).
+# From the exchange on, the exit trap leaves STAGE alone unless it still is the staged dir (is_staged_copy),
+# so an interruption never deletes a copy that was not verified.
 if ((TARGET_EXISTS)); then
-    mv -T --exchange -- "$STAGE" "$TARGET" || die "could not exchange $STAGE and $TARGET; previous copy untouched"
+    if ! mv -T --exchange -- "$STAGE" "$TARGET"; then
+        is_staged_copy "$STAGE" && die "could not exchange $STAGE and $TARGET; previous copy untouched"
+        die "mv --exchange failed, and $STAGE no longer holds the staged copy (it may hold what was at $TARGET): kept for you to check; settings unchanged"
+    fi
     # STAGE now holds the displaced copy. Delete it only if it still is this fork.
     if [[ -L $STAGE || ! -d $STAGE ]] || ! is_this_fork "$STAGE"; then
         if mv -T --exchange -- "$STAGE" "$TARGET"; then
-            die "$TARGET was replaced by something that is not this fork while installing; put it back, nothing else changed"
+            is_staged_copy "$STAGE" \
+                && die "$TARGET was replaced by something that is not this fork while installing; put it back, nothing else changed"
+            die "$TARGET was replaced by something that is not this fork while installing; that copy is back at $TARGET, but $STAGE now holds another copy that appeared at $TARGET meanwhile: kept for you to check; settings unchanged"
         fi
-        displaced=$STAGE
-        STAGE=''   # never delete it
-        die "$TARGET was replaced by something that is not this fork while installing, and exchanging it back failed: it is now at $displaced; $TARGET holds the new fork copy; settings unchanged"
+        die "$TARGET was replaced by something that is not this fork while installing, and exchanging it back failed: it is now at $STAGE; it is kept there, $TARGET holds the new fork copy; settings unchanged"
     fi
     rm -rf -- "$STAGE"
 else

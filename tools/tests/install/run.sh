@@ -16,9 +16,12 @@ RACE=$HERE/race
 ORIG=Vitals@CoreCoding.com
 FORK=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["uuid"])' "$REPO/metadata.json")
 FORKURL=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$REPO/metadata.json")
-REAL_ORIG=${VITALS_ORIG_SRC:-$HOME/.local/share/gnome-shell/extensions/$ORIG}
+REAL_ORIG=$(realpath -e -- "${VITALS_ORIG_SRC:-$HOME/.local/share/gnome-shell/extensions/$ORIG}") \
+    || { echo "no original Vitals to copy (set VITALS_ORIG_SRC)"; exit 2; }
 REAL_MV=$(command -v mv)
-[[ -f $REAL_ORIG/metadata.json ]] || { echo "no original Vitals to copy at $REAL_ORIG (set VITALS_ORIG_SRC)"; exit 2; }
+[[ -d $REAL_ORIG && -f $REAL_ORIG/metadata.json ]] || { echo "no original Vitals to copy at $REAL_ORIG (set VITALS_ORIG_SRC)"; exit 2; }
+# The tests modify their copies; a symlink copied by cp -a would send those writes into the source.
+[[ -z $(find "$REAL_ORIG" -type l -print -quit) ]] || { echo "refusing: $REAL_ORIG contains symlinks"; exit 2; }
 S=$(mktemp -d "${TMPDIR:-/tmp}/vitals-install-tests.XXXXXX")
 # install.sh's own temp dirs go here too (a killed run cannot clean up after itself).
 mkdir "$S/tmp"; export TMPDIR=$S/tmp
@@ -39,7 +42,19 @@ new_env() { # fresh isolated env; sets T, EXT, SYS
     export GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME=$T/cfg XDG_RUNTIME_DIR=$T/run XDG_DATA_HOME=$T/data
     export XDG_DATA_DIRS=$SYS:/usr/share
     unset TEST_FAULT
-    cp -a "$REAL_ORIG" "$EXT/$ORIG"
+    fixture "$REAL_ORIG" "$EXT/$ORIG"
+}
+# fixture SRC DEST: copy a tree for a test to modify; stop the whole run if the copy fails or holds a symlink
+fixture() {
+    cp -a -- "$1" "$2" || { echo "FATAL: cannot copy $1 to $2"; exit 2; }
+    [[ -z $(find "$2" -type l -print -quit) ]] || { echo "FATAL: $2 holds a symlink"; exit 2; }
+}
+mkfake() { # fresh copy of the tree (no symlinks) with a copy of the installer
+    rm -rf "$S/fakerepo"; mkdir "$S/fakerepo"
+    (cd "$REPO" && cp -a extension.js metadata.json schemas helpers menuItem.js prefs.js stylesheet.css values.js sensors.js "$S/fakerepo/") \
+        || { echo "FATAL: cannot copy the tree"; exit 2; }
+    [[ -z $(find "$S/fakerepo" -type l -print -quit) ]] || { echo "FATAL: the tree copy holds a symlink"; exit 2; }
+    mkdir "$S/fakerepo/tools"; cp "$INSTALL" "$S/fakerepo/tools/install.sh"
 }
 guard() { [[ $GSETTINGS_BACKEND == keyfile && $XDG_CONFIG_HOME == "$S"/* && $EXT == "$S"/* ]] || { echo "ENV GUARD FAILED"; exit 99; }; }
 seed() { guard; gsettings set org.gnome.shell enabled-extensions "$1"; gsettings set org.gnome.shell disabled-extensions "$2"; }
@@ -100,8 +115,7 @@ check "restore with failing setter: non-zero and unchanged" bash -c "test $rc -n
 
 echo "=== 4. bundle whose uuid is the original's is refused"
 new_env
-rm -rf "$S/fakerepo"; mkdir "$S/fakerepo"; (cd "$REPO" && cp -a extension.js metadata.json schemas helpers menuItem.js prefs.js stylesheet.css values.js sensors.js "$S/fakerepo/")
-mkdir "$S/fakerepo/tools"; cp "$INSTALL" "$S/fakerepo/tools/install.sh"
+mkfake
 sed -i "s/\"uuid\": \"$FORK\"/\"uuid\": \"$ORIG\"/" "$S/fakerepo/metadata.json"
 seed "['a@x', '$ORIG']" "[]"; before=$(lists); h0=$(tree_hash "$EXT/$ORIG")
 "$S/fakerepo/tools/install.sh" --extensions-dir "$EXT" >"$T/out" 2>&1; rc=$?
@@ -211,7 +225,7 @@ p=sys.argv[1]; m=json.load(open(p)); m['uuid']='other@x'; json.dump(m,open(p,'w'
 E
 restore_fail "metadata uuid differs from folder"
 new_env; seed "['a@x', '$FORK']" "['$ORIG']"
-cp -a "$REAL_ORIG" "$SYS/gnome-shell/extensions/$ORIG"; rm "$EXT/$ORIG/schemas/gschemas.compiled"
+fixture "$REAL_ORIG" "$SYS/gnome-shell/extensions/$ORIG"; rm "$EXT/$ORIG/schemas/gschemas.compiled"
 restore_fail "valid SYSTEM copy behind a broken USER schema"
 new_env; seed "['a@x', '$FORK']" "['$ORIG']"
 mv "$EXT/$ORIG" "$SYS/gnome-shell/extensions/$ORIG"
@@ -322,8 +336,7 @@ gsettings set org.gnome.shell allow-extension-installation false
 restore_fail_keep "F6 original only in the (ignored) user dir"
 # F7: pack-only without schema sources
 new_env
-rm -rf "$S/fakerepo"; mkdir "$S/fakerepo"; (cd "$REPO" && cp -a extension.js metadata.json schemas helpers menuItem.js prefs.js stylesheet.css values.js sensors.js "$S/fakerepo/")
-mkdir "$S/fakerepo/tools"; cp "$INSTALL" "$S/fakerepo/tools/install.sh"; rm "$S/fakerepo/schemas/"*.xml
+mkfake; rm "$S/fakerepo/schemas/"*.xml
 "$S/fakerepo/tools/install.sh" --pack-only "$T/pk" >"$T/out" 2>&1; rc=$?
 check "F7: pack-only without schema XML fails (rc=$rc: $(grep -m1 error "$T/out" | cut -c1-80 | sed "s#$S#<s>#g"))" test $rc -ne 0
 check "F7: no zip published" bash -c "! ls $T/pk/*.zip 2>/dev/null"
@@ -333,10 +346,6 @@ check "F7: install without schema XML fails too, nothing installed" bash -c "tes
 check "F7: no stage dir after refusals" bash -c "! ls -d $EXT/.* 2>/dev/null | grep -q stage"
 
 echo "=== 11. review round 2 regressions"
-mkfake() { # fresh copy of the tree (no symlinks) with a copy of the installer
-    rm -rf "$S/fakerepo"; mkdir "$S/fakerepo"; (cd "$REPO" && cp -a extension.js metadata.json schemas helpers menuItem.js prefs.js stylesheet.css values.js sensors.js "$S/fakerepo/")
-    mkdir "$S/fakerepo/tools"; cp "$INSTALL" "$S/fakerepo/tools/install.sh"
-}
 FAKE=$S/fakerepo/tools/install.sh
 # G1: restore checks the user copy even when allow-extension-installation is off
 new_env; seed "['a@x', '$FORK']" "['$ORIG']"
@@ -499,6 +508,57 @@ check "H4 repack into the checkout root: the zip holds no zip" bash -c "test $rc
 seed "['a@x', '$ORIG']" "[]"
 "$FAKE" --extensions-dir "$EXT" >"$T/out" 2>&1; rc=$?
 check "H4 install from that checkout: ok, no zip or dist/ installed" bash -c "test $rc -eq 0 && test ! -e '$EXT/$FORK/dist' && ! find '$EXT/$FORK' -name '*.zip' | grep -q ."
+
+echo "=== 13. fix round 1 regressions"
+fork_b_meta() { echo '{"uuid":"'$FORK'","name":"B","description":"d","shell-version":["50"],"url":"https://example.com/b"}' >"$1"; }
+stage_with() { # TEXT: the stage dirs whose extension.js holds TEXT
+    local d; for d in "$EXT/.$FORK.stage."*; do [[ -f $d/extension.js && $(cat "$d/extension.js") == "$1" ]] && echo "$d"; done
+}
+# K1: an interruption or a failing mv right after the exchange never deletes the unverified displaced copy
+for mode in term fail; do
+    new_env; seed "['a@x', '$ORIG']" "[]"; foreign_meta "$T/foreign.json"
+    inst >/dev/null 2>&1; before=$(lists)
+    TEST_MV=$mode TEST_MV_COUNT=$T/mvcount TEST_RACE=foreign TEST_TARGET=$EXT/$FORK TEST_FOREIGN_META=$T/foreign.json \
+        PATH=$RACE:$PATH inst >"$T/out" 2>&1; rc=$?
+    kept=$(stage_with foreign)
+    check "K1 $mode after the exchange: exit non-zero (rc=$rc)" test $rc -ne 0
+    check "K1 $mode: the displaced foreign copy is kept ($(basename "${kept:-none}"))" bash -c "test -n '$kept' && grep -q example.com/foreign '$kept/metadata.json'"
+    check "K1 $mode: the output names it, lists unchanged" bash -c "test -n '$kept' && grep -qF '$kept' '$T/out' && test '$(lists)' = '$before'"
+done
+check "K1 fail: does not claim the previous copy is untouched" bash -c "! grep -q 'previous copy untouched' '$T/out'"
+# K2: a second foreign copy B that appears at the target before the rollback is kept, not deleted
+new_env; seed "['a@x', '$ORIG']" "[]"; foreign_meta "$T/foreign.json"; fork_b_meta "$T/b.json"
+inst >/dev/null 2>&1; before=$(lists)
+TEST_MV=swap-b TEST_MV_COUNT=$T/mvcount TEST_B_META=$T/b.json TEST_RACE=foreign TEST_TARGET=$EXT/$FORK TEST_FOREIGN_META=$T/foreign.json \
+    PATH=$RACE:$PATH inst >"$T/out" 2>&1; rc=$?
+kept=$(stage_with B)
+check "K2 rollback with B at the target: exit non-zero (rc=$rc: $(grep -m1 error "$T/out" | cut -c1-80 | sed "s#$S#<s>#g"))" test $rc -ne 0
+check "K2 the first foreign copy is back at the target" bash -c "test \"\$(cat '$EXT/$FORK/extension.js')\" = foreign"
+check "K2 B is kept at a stage dir and named in the output ($(basename "${kept:-none}"))" bash -c "test -n '$kept' && grep -q example.com/b '$kept/metadata.json' && grep -qF '$kept' '$T/out'"
+check "K2 lists unchanged" test "$(lists)" = "$before"
+# K3: a plain reinstall still removes the replaced copy and its stage dir
+new_env; seed "['a@x', '$ORIG']" "[]"
+inst >/dev/null 2>&1; echo old >"$EXT/$FORK/marker.txt"
+inst >"$T/out" 2>&1; rc=$?
+check "K3 reinstall: ok, old copy gone, no stage dir, no 'kept' note" bash -c "test $rc -eq 0 && test ! -e '$EXT/$FORK/marker.txt' && ! ls -d $EXT/.$FORK.stage.* 2>/dev/null && ! grep -q 'note: kept' '$T/out'"
+# K4: system dirs are resolved under the lock, not before the build
+new_env; seed "['a@x', '$ORIG']" "[]"; before=$(lists)
+mkdir -p "$T/sysL/gnome-shell" "$T/clean" "$T/foreignsys/$FORK"; foreign_meta "$T/foreignsys/$FORK/metadata.json"
+ln -s "$T/clean" "$T/sysL/gnome-shell/extensions"
+TEST_RACE=retarget TEST_LINK=$T/sysL/gnome-shell/extensions TEST_LINK_TO=$T/foreignsys XDG_DATA_DIRS="$T/sysL:/usr/share" \
+    PATH=$RACE:$PATH inst >"$T/out" 2>&1; rc=$?
+check "K4 system symlink retargeted to a foreign copy during the build: refused (rc=$rc: $(grep -m1 error "$T/out" | cut -c1-70 | sed "s#$S#<s>#g"))" test $rc -ne 0
+check "K4 build: nothing installed, lists unchanged" bash -c "test ! -e '$EXT/$FORK' && test '$(lists)' = '$before'"
+new_env; seed "['a@x', '$FORK']" "['$ORIG']"; before=$(lists)
+mkdir -p "$T/sysL/gnome-shell" "$T/empty"; mv "$EXT/$ORIG" "$T/withorig"; mkdir "$T/withorig2"; mv "$T/withorig" "$T/withorig2/$ORIG"
+ln -s "$T/withorig2" "$T/sysL/gnome-shell/extensions"
+TEST_RACE=retarget-lock TEST_LINK=$T/sysL/gnome-shell/extensions TEST_LINK_TO=$T/empty XDG_DATA_DIRS="$T/sysL:/usr/share" \
+    PATH=$RACE:$PATH inst --restore-original >"$T/out" 2>&1; rc=$?
+check "K4 system symlink retargeted away from the original while taking the lock: restore refused (rc=$rc)" test $rc -ne 0
+check "K4 lock: lists unchanged" test "$(lists)" = "$before"
+ln -sfn "$T/withorig2" "$T/sysL/gnome-shell/extensions"
+XDG_DATA_DIRS="$T/sysL:/usr/share" PATH=$RACE:$PATH inst --restore-original >"$T/out" 2>&1; rc=$?
+check "K4 control: the same setup without the retarget restores (stubs pass through)" test $rc -eq 0
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

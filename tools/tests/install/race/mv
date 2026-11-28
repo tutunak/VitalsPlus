@@ -1,0 +1,26 @@
+#!/bin/bash
+# Test stub: does the first `mv --exchange` for real, then simulates trouble right after it.
+#   TEST_MV=term     the installer gets SIGTERM (its exit trap runs)
+#   TEST_MV=fail     mv reports failure although the exchange happened
+#   TEST_MV=swap-b   another writer replaces the target with foreign copy B (metadata from TEST_B_META)
+# TEST_MV_COUNT is a file counting exchanges; later calls pass through untouched.
+here=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=${PATH//"$here:"/} command -v mv) || { echo 'stub: no real mv' >&2; exit 127; }
+exchange=0
+for a in "$@"; do [[ $a == --exchange ]] && exchange=1; done
+if ((exchange)) && [[ -n ${TEST_MV:-} ]]; then
+    n=$(( $(cat "$TEST_MV_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$TEST_MV_COUNT"
+    if ((n == 1)); then
+        "$real" "$@" || exit
+        target=${!#}
+        case $TEST_MV in
+            term) kill -TERM "$PPID"; exit 143 ;;
+            fail) exit 1 ;;
+            swap-b)
+                rm -rf -- "$target"; mkdir -- "$target"
+                cp -- "$TEST_B_META" "$target/metadata.json"; echo B >"$target/extension.js" ;;
+        esac
+        exit 0
+    fi
+fi
+exec "$real" "$@"

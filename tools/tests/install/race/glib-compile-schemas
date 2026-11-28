@@ -3,6 +3,7 @@
 # Fires only when install.sh validates its own staging dir (.<uuid>.stage.*), which happens after that check.
 #   TEST_RACE=empty    an empty dir appears at TEST_TARGET
 #   TEST_RACE=foreign  TEST_TARGET is replaced by a foreign copy (metadata from TEST_FOREIGN_META)
+#   TEST_RACE=retarget (see below)
 here=$(cd "$(dirname "$0")" && pwd)
 real=$(PATH=${PATH//"$here:"/} command -v glib-compile-schemas) || { echo 'stub: no real glib-compile-schemas' >&2; exit 127; }
 if [[ -n ${TEST_RACE:-} && ${1:-} == --strict && ${2:-} == */.*.stage.*/schemas ]]; then
@@ -14,5 +15,9 @@ if [[ -n ${TEST_RACE:-} && ${1:-} == --strict && ${2:-} == */.*.stage.*/schemas 
             cp -- "$TEST_FOREIGN_META" "$TEST_TARGET/metadata.json"
             echo foreign >"$TEST_TARGET/extension.js" ;;
     esac
+fi
+# TEST_RACE=retarget: while the bundle is built (before the lock), point the symlink TEST_LINK at TEST_LINK_TO
+if [[ ${TEST_RACE:-} == retarget && ${1:-} == --strict && ${2:-} == */src/schemas ]]; then
+    ln -sfn -- "$TEST_LINK_TO" "$TEST_LINK"
 fi
 exec "$real" "$@"
