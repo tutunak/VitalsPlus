@@ -23,6 +23,29 @@ selected would load next to the renamed one: two indicators, two sets of notific
 
 ## 0. Decide the names first
 
+Planned (decided 2026-11-28; rename only if upstream declines corecoding/Vitals#617):
+
+| | |
+|---|---|
+| Display name | Vitals Plus |
+| uuid | `vitals-plus@tutunak.github.io` |
+| Schema id and path | `org.gnome.shell.extensions.vitals-plus`, `/org/gnome/shell/extensions/vitals-plus/` |
+| gettext domain | `vitals-plus` |
+
+Why and what was checked (2026-11-28, before publishing re-check all of it):
+- EGO accepts fork names derived from the original in practice, e.g. system-monitor-next (pk 3010) and
+  Top Bar Organizer Plus (pk 10350). For a fork, the reviewer asked for a schema id and path that differ from the
+  original and a "fork of" line in the description, as in the review of Rounded Window Corners Reborn
+  (https://extensions.gnome.org/review/55303).
+- On 2026-11-28, `https://extensions.gnome.org/extension-query/?search=vitals` returned 8 results. The only names
+  containing "vital" were Vitals itself (`Vitals@CoreCoding.com`, https://extensions.gnome.org/extension/1460/vitals/)
+  and an unrelated "vitals widget" (`vitalsWidget@ctrln3rd.github.com`,
+  https://extensions.gnome.org/extension/9072/vitals-widget/).
+- Known risks, accepted: a derived name can read as an official edition of Vitals. "Vitals Plus" is also the
+  name of a clinical vital-signs monitor from Capsule, a different field. No trademark registry was searched
+  directly. Search USPTO, EUIPO and WIPO before publishing.
+- Put "A fork of Vitals by corecoding" in the description and the README.
+
 - [ ] New display name, unique on EGO (the guidelines require a fork to have a name that distinguishes it; "Vitals (fork)" is a placeholder).
 - [ ] New uuid `extension-id@namespace`: only letters, digits, `.`, `_`, `-`; namespace not `gnome.org`; `username.github.io` is fine.
 - [ ] New schema id `org.gnome.shell.extensions.<new-id>` and path `/org/gnome/shell/extensions/<new-id>/` (EGO requires both prefixes), different from `org.gnome.shell.extensions.vitals`.

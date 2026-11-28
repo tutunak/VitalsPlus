@@ -150,6 +150,16 @@ Otherwise the tree is retained and the run reports cleanup unconfirmed (exit 1).
 never visible in the sandbox and never deleted. On failure the child is kept and its `out/` holds
 `sandbox.log`, `shell.log`, `probe.jsonl`, `pid1.json`, `results.json` and `host-results.json`.
 
+Known limit, accepted for a single-user machine: some steps still use the child's name, not its held fd. These
+are the moment between `mkdir` and opening the child, staging writes, the `/work` bind and the final `rmdir`.
+Another process that can rename entries in the parent could swap the child at those moments. The guarantees above
+about the recursive removal still hold, but these steps don't. The parent's mode isn't checked. The default is
+Python's `tempfile.gettempdir()`, which honours `TMPDIR`. A sticky `/tmp` limits renames to your own processes,
+the directory's owner and privileged processes. A `TMPDIR` pointing at a world-writable, non-sticky directory
+limits nothing. On a shared host, pass a private parent you own: `--workdir "$XDG_RUNTIME_DIR"`. Check that the
+variable is set first, because an empty value falls back to the default. A run with
+`/run/user/1000` passed 25/25 on 2026-11-28.
+
 Everything in `out/` after launch is untrusted (the extension under test ran with write access to it). The driver
 opens `out/` once, before launch, and keeps that fd: evidence is read relative to it with `O_NOFOLLOW|O_NONBLOCK`
 and must be a regular file (a link, FIFO or oversized file is a failed row, never followed); the host report is
