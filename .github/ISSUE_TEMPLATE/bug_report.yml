@@ -1,5 +1,5 @@
 name: Bug Report
-description: Please read Wiki before submitting! 
+description: Please read the README before submitting!
 labels: ["bug"]
 body:
   - type: markdown
@@ -8,9 +8,9 @@ body:
         Thanks for taking the time to fill out this bug report! Please read this form carefully.
   - type: checkboxes
     attributes:
-      label: Has this issue been covered in the Wiki?
+      label: Has this issue been covered in the README?
       options:
-      - label: I have read the Wiki and my issue is not covered.
+      - label: I have read the README and my issue is not covered.
         required: true
   - type: checkboxes
     attributes:

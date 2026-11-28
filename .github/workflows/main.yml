@@ -1,10 +1,8 @@
 name: Build Release Asset
 
+# Run by hand only (Actions tab, "Run workflow"): pushing to main creates no release.
 on:
-  push:
-    # Sequence of patterns matched against refs/tags
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   build:
@@ -24,7 +22,7 @@ jobs:
       - name: Compile message catalogs
         run: |
           for i in locale/*/
-              do /usr/bin/msgfmt $i/LC_MESSAGES/vitals.po -o $i/LC_MESSAGES/vitals.mo
+              do /usr/bin/msgfmt $i/LC_MESSAGES/vitals-plus.po -o $i/LC_MESSAGES/vitals-plus.mo
           done
 
 # at some point we either need to upload assets, or update arch batch script with above compile cmds
@@ -37,13 +35,13 @@ jobs:
           python-version: "3.x"
 
       - name: Build project # This would actually build your project, using zip for an example artifact
-        run: zip vitals.zip -r * -x "README.md" -x "locale/*.po" -x "locale/vitals.pot" -x "howtouse.gif" -x "schemas/gschemas.compiled" -x "AGENTS.md" -x "tools/*"
+        run: zip vitals-plus.zip -r * -x "README.md" -x "locale/*.po" -x "locale/vitals-plus.pot" -x "howtouse.gif" -x "schemas/gschemas.compiled" -x "AGENTS.md" -x "tools/*"
 
       - name: Install shexli
         run: pip install shexli "tree-sitter<0.26"
 
       - name: Run shexli
-        run: shexli vitals.zip
+        run: shexli vitals-plus.zip
 
       - name: Grab version from meta data
         run: echo "METATAG=$(jq .version metadata.json)" >> $GITHUB_ENV
@@ -86,6 +84,6 @@ jobs:
           # which include a `upload_url`. See this blog post for more info:
           # https://jasonet.co/posts/new-features-of-github-actions/#passing-data-to-future-steps
           upload_url: ${{ steps.create_release.outputs.upload_url }}
-          asset_path: ./vitals.zip
-          asset_name: vitals.zip
+          asset_path: ./vitals-plus.zip
+          asset_name: vitals-plus.zip
           asset_content_type: application/zip

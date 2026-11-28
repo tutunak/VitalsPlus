@@ -286,7 +286,7 @@ def self_test():
         if not cond:
             failures.append(what)
 
-    uuid = 'Vitals@CoreCoding.com'
+    uuid = 'vitals-plus@tutunak.github.io'
     needles = log_needles([uuid, 'vitals-e2e-probe@localhost'], 'Vitals')
     async_error = '\n'.join([
         'Gjs-Message: 12:00:00.000: JS LOG: unrelated',

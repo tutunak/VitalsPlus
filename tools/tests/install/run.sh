@@ -16,6 +16,15 @@ RACE=$HERE/race
 ORIG=Vitals@CoreCoding.com
 FORK=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["uuid"])' "$REPO/metadata.json")
 FORKURL=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["url"])' "$REPO/metadata.json")
+DOMAIN=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["gettext-domain"])' "$REPO/metadata.json")
+SCHEMA=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["settings-schema"])' "$REPO/metadata.json")
+# The uuid this tree had before the rename to Vitals Plus and the url its metadata carried; install.sh deselects it.
+PREV=vitals-fork@tutunak.github.io
+PREVURL=https://github.com/tutunak/Vitals
+# The settings path of the original and the previous uuid (--migrate-settings copies from it), as keyfile groups.
+OLDG=org/gnome/shell/extensions/vitals
+NEWG=$(python3 -c 'import sys,xml.etree.ElementTree as E;print(E.parse(sys.argv[1]).getroot().find("schema").get("path").strip("/"))' \
+    "$REPO/schemas/$SCHEMA.gschema.xml")
 REAL_ORIG=$(realpath -e -- "${VITALS_ORIG_SRC:-$HOME/.local/share/gnome-shell/extensions/$ORIG}") \
     || { echo "no original Vitals to copy (set VITALS_ORIG_SRC)"; exit 2; }
 REAL_MV=$(command -v mv)
@@ -73,8 +82,8 @@ check "switch lists: $(lists)" test "$(lists)" = "$exp"
 check "fork installed" test -f "$EXT/$FORK/extension.js"
 check "fork metadata uuid" grep -q "\"uuid\": \"$FORK\"" "$EXT/$FORK/metadata.json"
 check "fork schemas compiled" test -f "$EXT/$FORK/schemas/gschemas.compiled"
-check "fork mo present" test -f "$EXT/$FORK/locale/de/LC_MESSAGES/vitals.mo"
-check "no .po/.pot/README/AGENTS/tools in install" bash -c "! (ls $EXT/$FORK/locale/*/LC_MESSAGES/*.po $EXT/$FORK/locale/vitals.pot $EXT/$FORK/README.md $EXT/$FORK/AGENTS.md $EXT/$FORK/howtouse.gif $EXT/$FORK/tools) 2>/dev/null"
+check "fork mo present" test -f "$EXT/$FORK/locale/de/LC_MESSAGES/$DOMAIN.mo"
+check "no .po/.pot/README/AGENTS/tools in install" bash -c "! (ls $EXT/$FORK/locale/*/LC_MESSAGES/*.po $EXT/$FORK/locale/$DOMAIN.pot $EXT/$FORK/README.md $EXT/$FORK/AGENTS.md $EXT/$FORK/howtouse.gif $EXT/$FORK/tools) 2>/dev/null"
 check "stage dir gone" bash -c "! ls -d $EXT/.$FORK.stage.* 2>/dev/null"
 check "dir perms 755" test "$(stat -c %a "$EXT/$FORK")" = 755
 check "install output has hint" grep -q 'log out and back in' "$T/out1"
@@ -246,7 +255,7 @@ inst --pack-only "$T/o" --restore-original >/dev/null 2>&1; check "pack-only + r
 inst --bogus >/dev/null 2>&1; check "unknown arg rejected" test $? -ne 0
 inst --help >/dev/null 2>&1; check "--help exit 0" test $? -eq 0
 # lock: hold it, second run must wait/fail
-exec 8>"$XDG_RUNTIME_DIR/vitals-fork-install.lock"; flock 8
+exec 8>"$XDG_RUNTIME_DIR/vitals-plus-install.lock"; flock 8
 seed "['a@x', '$ORIG']" "[]"
 ( timeout 60 "$INSTALL" --extensions-dir "$EXT" >"$T/lockout" 2>&1 & echo $! >"$T/lockpid"; wait ) &
 sleep 3
@@ -401,7 +410,7 @@ check "G5: uuid with trailing newline: restore refused, lists unchanged" bash -c
 "$FAKE" --extensions-dir "$EXT" >"$T/out" 2>&1; rc=$?
 check "G5: uuid with trailing newline: install refused" bash -c "test $rc -ne 0 && test ! -e '$EXT/$FORK'"
 # G6: schema id must be an exact non-empty string in both metadata files
-for val in 7 '""' null '"org.gnome.shell.extensions.vitals\n"'; do
+for val in 7 '""' null '"org.gnome.shell.extensions.vitals-plus\n"'; do
     new_env; seed "['a@x', '$ORIG']" "[]"; before=$(lists); mkfake
     python3 - "$S/fakerepo/metadata.json" "$val" <<'E2'
 import json,sys
@@ -413,7 +422,7 @@ E2
     "$FAKE" --pack-only "$T/pk" >"$T/out" 2>&1; rc=$?
     check "G6: fork settings-schema=$val: pack-only refused" test $rc -ne 0
 done
-for val in '"org.gnome.shell.extensions.vitals\n"' 7; do
+for val in '"org.gnome.shell.extensions.vitals-plus\n"' 7; do
     new_env; seed "['a@x', '$FORK']" "['$ORIG']"
     python3 - "$EXT/$ORIG/metadata.json" "$val" <<'E2'
 import json,sys
@@ -583,6 +592,165 @@ check "L1 restore: lists unchanged" test "$(lists)" = "$before"
 ln -sfn "$T/dataA" "$T/dataL"
 guard; PATH=$RACE:$PATH "$INSTALL" --restore-original >"$T/out" 2>&1; rc=$?
 check "L1 control: without the retarget the same restore succeeds from the old target" bash -c "test $rc -eq 0 && grep -q 'original OK: $T/dataA/' '$T/out'"
+
+echo "=== 15. --migrate-settings"
+kf() { echo "$XDG_CONFIG_HOME/glib-2.0/settings/keyfile"; }
+group() { # GROUP: its key=value lines in the keyfile, sorted (empty if absent)
+    guard; python3 -I - "$(kf)" "$1" <<'E'
+import configparser, sys
+c = configparser.RawConfigParser(strict=False, delimiters=('=',)); c.optionxform = str
+c.read(sys.argv[1], encoding='utf-8')
+if c.has_section(sys.argv[2]):
+    for k, v in sorted(c.items(sys.argv[2])): print(f'{k}={v}')
+E
+}
+kfset() { # GROUP KEY VALUE: one raw value in the keyfile (for keys no schema at hand describes)
+    guard; python3 -I - "$(kf)" "$@" <<'E'
+import configparser, sys
+p, g, k, v = sys.argv[1:5]
+c = configparser.RawConfigParser(strict=False, delimiters=('=',)); c.optionxform = str
+c.read(p, encoding='utf-8')
+if not c.has_section(g): c.add_section(g)
+c.set(g, k, v)
+with open(p, 'w', encoding='utf-8') as f: c.write(f, space_around_delimiters=False)
+E
+}
+# Values at the old path, written through the original's own schema (and raw for a previous-uuid key and a stray key).
+seed_old() {
+    guard
+    gsettings --schemadir "$EXT/$ORIG/schemas" set org.gnome.shell.extensions.vitals update-time 9
+    gsettings --schemadir "$EXT/$ORIG/schemas" set org.gnome.shell.extensions.vitals hot-sensors "['_memory_usage_']"
+    gsettings --schemadir "$EXT/$ORIG/schemas" set org.gnome.shell.extensions.vitals network-public-ip-provider 0
+    kfset "$OLDG" memory-notify true
+    kfset "$OLDG" not-a-vitals-plus-key 42
+}
+MIGRATED=$(printf '%s\n' "hot-sensors=['_memory_usage_']" memory-notify=true network-public-ip-provider=0 update-time=9)
+prev_copy() { # DIR URL: a copy under the previous uuid whose metadata carries URL
+    mkdir -p "$1/$PREV"
+    echo '{"uuid":"'$PREV'","name":"Vitals (fork)","description":"d","shell-version":["50"],"url":"'$2'"}' >"$1/$PREV/metadata.json"
+    echo '// previous' >"$1/$PREV/extension.js"
+}
+snap() { echo "lists=$(lists) old=$(group "$OLDG" | sha256sum) new=$(group "$NEWG" | sha256sum)"; }
+
+new_env; seed "['a@x', '$PREV']" "[]"; prev_copy "$EXT" "$PREVURL"; seed_old
+old0=$(group "$OLDG"); hp=$(tree_hash "$EXT/$PREV")
+inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M1 migrate: exit 0 (rc=$rc: $(grep -m1 error "$T/out" | cut -c1-90))" test $rc -eq 0
+check "M1 migrate: the new path holds exactly the old values of Vitals Plus keys ($(group "$NEWG" | tr '\n' ' '))" test "$(group "$NEWG")" = "$MIGRATED"
+check "M1 migrate: the old path is unchanged" test "$(group "$OLDG")" = "$old0"
+check "M1 migrate: a key the new schema lacks is not copied" bash -c "! grep -q not-a-vitals-plus-key <<<'$(group "$NEWG")'"
+check "M1 migrate: verified from a separate process" grep -q 'verified from a separate process: 4 value' "$T/out"
+check "M1 migrate: then switched: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['$ORIG', '$PREV']"
+check "M1 migrate: previous uuid deselected, its folder untouched" test "$hp" = "$(tree_hash "$EXT/$PREV")"
+s1=$(snap)
+inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M2 repeat after a verified copy: exit 0, skips the copy" bash -c "test $rc -eq 0 && grep -q '^skip: ' '$T/out' && ! grep -q '^copied ' '$T/out'"
+check "M2 repeat: both paths and the lists unchanged" test "$(snap)" = "$s1"
+
+new_env; seed "['a@x', '$ORIG']" "[]"; seed_old; kfset "$NEWG" update-time 3; old0=$(group "$OLDG")
+inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M3 the new path already holds a value: copy skipped with a message (rc=$rc)" bash -c "test $rc -eq 0 && grep -q '^skip: .*update-time' '$T/out'"
+check "M3 the install goes on: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['$ORIG']"
+check "M3 the new path keeps only its own value" test "$(group "$NEWG")" = update-time=3
+check "M3 the old path is unchanged" test "$(group "$OLDG")" = "$old0"
+
+new_env; seed "['a@x', '$ORIG']" "[]"; seed_old; k0=$(sha256sum <"$(kf)"); hx=$(tree_hash "$EXT")
+inst --migrate-settings --dry-run >"$T/out" 2>&1; rc=$?
+check "M4 dry-run with the flag: exit 0, lists the values it would copy" bash -c "test $rc -eq 0 && grep -q '^    update-time 9$' '$T/out' && grep -q '^    memory-notify true$' '$T/out' && ! grep -q not-a-vitals-plus-key '$T/out'"
+check "M4 dry-run writes nothing (settings file bytes, ext dir)" bash -c "test '$k0' = \"\$(sha256sum <'$(kf)')\" && test '$hx' = '$(tree_hash "$EXT")'"
+
+new_env; seed "['a@x', '$ORIG']" "[]"; seed_old
+inst >"$T/out" 2>&1; rc=$?
+check "M5 without the flag: one hint line names --migrate-settings, nothing copied" bash -c "test $rc -eq 0 && test \$(grep -c -- '--migrate-settings' '$T/out') -eq 1 && test -z '$(group "$NEWG")'"
+new_env; seed "['a@x', '$ORIG']" "[]"
+inst >"$T/out" 2>&1; rc=$?
+check "M5 no hint when the old path holds nothing" bash -c "test $rc -eq 0 && ! grep -q -- '--migrate-settings' '$T/out'"
+inst --restore-original --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M5 --restore-original with --migrate-settings is refused" test $rc -ne 0
+
+# A failed apply, and a write the backend kept only in the writer's cache: stop before the selection changes.
+for fault in apply-lost persist-fail; do
+    new_env; seed "['a@x', '$PREV']" "[]"; prev_copy "$EXT" "$PREVURL"; seed_old; s0=$(snap)
+    TEST_FAULT=$fault PATH=$STUBS:$PATH inst --migrate-settings >"$T/out" 2>&1; rc=$?
+    chmod 755 "$XDG_CONFIG_HOME/glib-2.0/settings"
+    check "M6 $fault: exit non-zero (rc=$rc: $(grep -m1 '^error' "$T/out" | cut -c1-110 | sed "s#$S#<s>#g"))" test $rc -ne 0
+    check "M6 $fault: caught by the separate-process check, says what was done" bash -c "grep -q 'separate process' '$T/out' && grep -q 'already done: bundle published' '$T/out'"
+    check "M6 $fault: previous uuid still selected, both paths unchanged" test "$(snap)" = "$s0"
+done
+
+new_env; seed "['a@x', '$ORIG']" "[]"; seed_old; old0=$(group "$OLDG")
+TEST_FAULT=migrate-race PATH=$STUBS:$PATH inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "M7 a value written between the first and the last emptiness check: copy skipped (rc=$rc)" bash -c "test $rc -eq 0 && grep -q 'a value appeared' '$T/out' && ! grep -q '^copied ' '$T/out'"
+check "M7 that value survives alone" test "$(group "$NEWG")" = update-time=7
+check "M7 the old path is unchanged" test "$(group "$OLDG")" = "$old0"
+
+echo "=== 16. the keyfile settings file must parse in full before any write"
+new_env; seed "['a@x', '$PREV']" "['$ORIG']"; prev_copy "$EXT" "$PREVURL"; seed_old
+printf 'this line is not a key file line\n[org/gnome/desktop/interface]\nclock-format='"'"'12h'"'"'\n' >>"$(kf)"
+k0=$(sha256sum <"$(kf)")
+for args in "--migrate-settings" "" "--restore-original"; do
+    # shellcheck disable=SC2086
+    inst $args >"$T/out" 2>&1; rc=$?
+    check "K1 malformed keyfile, '${args:-install}': refused (rc=$rc: $(grep -m1 '^error' "$T/out" | cut -c1-80 | sed "s#$S#<s>#g"))" bash -c "test $rc -ne 0 && grep -q 'does not parse in full' '$T/out'"
+    check "K1 '${args:-install}': settings file bytes untouched, nothing installed" bash -c "test '$k0' = \"\$(sha256sum <'$(kf)')\" && test ! -e '$EXT/$FORK'"
+done
+new_env; seed "['a@x', '$ORIG']" "[]"; chmod 000 "$(kf)"
+inst >"$T/out" 2>&1; rc=$?
+chmod 600 "$(kf)"
+check "K2 unreadable keyfile: refused, nothing installed (rc=$rc)" bash -c "test $rc -ne 0 && test ! -e '$EXT/$FORK'"
+check "K2 lists unchanged: $(lists)" test "$(lists)" = "['a@x', '$ORIG'] | @as []"
+
+echo "=== 17. previous uuid ($PREV)"
+new_env; seed "['a@x', '$PREV', '$ORIG']" "['q@r']"; prev_copy "$EXT" "$PREVURL"; prev_copy "$SYS/gnome-shell/extensions" "$PREVURL"
+hp=$(tree_hash "$EXT/$PREV"); hs=$(tree_hash "$SYS/gnome-shell/extensions/$PREV")
+inst >"$T/out" 2>&1; rc=$?
+check "P1 install exit 0 (rc=$rc)" test $rc -eq 0
+check "P1 install deselects the previous uuid in the same transaction: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['q@r', '$ORIG', '$PREV']"
+check "P1 its user and system folders untouched" bash -c "test '$hp' = '$(tree_hash "$EXT/$PREV")' && test '$hs' = '$(tree_hash "$SYS/gnome-shell/extensions/$PREV")'"
+for where in user system; do
+    new_env; seed "['a@x', '$PREV']" "[]"; seed_old
+    if [[ $where == user ]]; then d=$EXT; else d=$SYS/gnome-shell/extensions; fi
+    prev_copy "$d" https://example.com/other; hp=$(tree_hash "$d/$PREV"); s0=$(snap)
+    inst --migrate-settings >"$T/out" 2>&1; rc=$?
+    check "P2 $where copy under the previous uuid with another url: refused (rc=$rc: $(grep -m1 '^error' "$T/out" | cut -c1-70 | sed "s#$S#<s>#g"))" test $rc -ne 0
+    check "P2 $where: folder untouched, nothing installed" bash -c "test '$hp' = '$(tree_hash "$d/$PREV")' && test ! -e '$EXT/$FORK'"
+    check "P2 $where: lists and both settings paths unchanged" test "$(snap)" = "$s0"
+    inst --restore-original >"$T/out" 2>&1; rc=$?
+    check "P2 $where: restore refused too (rc=$rc), folder untouched" bash -c "test $rc -ne 0 && test '$hp' = '$(tree_hash "$d/$PREV")'"
+    check "P2 $where: restore changed no list or settings path" test "$(snap)" = "$s0"
+done
+new_env; seed "['a@x', '$PREV']" "['$ORIG']"; prev_copy "$EXT" "$PREVURL"; seed_old
+hp=$(tree_hash "$EXT/$PREV"); ho=$(tree_hash "$EXT/$ORIG"); old0=$(group "$OLDG")
+inst --restore-original >"$T/out" 2>&1; rc=$?
+check "P3 restore exit 0 (rc=$rc)" test $rc -eq 0
+check "P3 restore from the previous uuid, Vitals Plus absent: only the original selected: $(lists)" test "$(lists)" = "['a@x', '$ORIG'] | ['$FORK', '$PREV']"
+check "P3 both settings paths unchanged, no folder modified, nothing installed" bash -c "test '$(group "$OLDG")' = '$old0' && test -z '$(group "$NEWG")' && test '$hp' = '$(tree_hash "$EXT/$PREV")' && test '$ho' = '$(tree_hash "$EXT/$ORIG")' && test ! -e '$EXT/$FORK'"
+# A foreign copy that appears under the previous uuid only after the first ownership check (while staging).
+new_env; seed "['a@x', '$PREV']" "[]"; seed_old; s0=$(snap)
+echo '{"uuid":"'$PREV'","name":"x","description":"d","shell-version":["50"],"url":"https://example.com/foreign"}' >"$T/prevforeign.json"
+TEST_RACE=foreign TEST_TARGET=$EXT/$PREV TEST_FOREIGN_META=$T/prevforeign.json PATH=$RACE:$PATH inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "P4 foreign previous-uuid copy appearing late: caught right before the switch (rc=$rc)" bash -c "test $rc -ne 0 && grep -q 'is not the previous uuid' '$T/out'"
+check "P4 the message names what was already done" bash -c "grep -q 'already done: bundle published at .*; settings copied from /org/gnome/shell/extensions/vitals/' '$T/out'"
+check "P4 lists unchanged: $(lists)" test "$(lists)" = "['a@x', '$PREV'] | @as []"
+check "P4 the foreign copy intact" test "$(cat "$EXT/$PREV/extension.js")" = foreign
+# With the foreign copy gone, a repeat with the flag finds the verified copy, skips it and switches.
+rm -rf "$EXT/$PREV"; o1=$(group "$OLDG")
+inst --migrate-settings >"$T/out" 2>&1; rc=$?
+check "P5 repeat after a verified copy whose switch was refused: exit 0, copy skipped (rc=$rc)" bash -c "test $rc -eq 0 && grep -q '^skip: ' '$T/out' && ! grep -q '^copied ' '$T/out'"
+check "P5 neither path rewritten: the old path as before, the new one as the first run copied it" bash -c "test \"\$1\" = \"\$2\" && test \"\$3\" = \"\$4\"" _ "$(group "$OLDG")" "$o1" "$(group "$NEWG")" "$MIGRATED"
+check "P5 switched now: $(lists)" test "$(lists)" = "['a@x', '$FORK'] | ['$ORIG', '$PREV']"
+
+echo "=== 18. the selection is verified from a separate process"
+# The backend keeps the selection write in the writer's cache only: the writer's own read-back passes, the
+# separate-process check must not. Install and restore, starting with the previous uuid selected.
+for args in "" "--restore-original"; do
+    new_env; seed "['a@x', '$PREV']" "[]"; prev_copy "$EXT" "$PREVURL"; before=$(lists)
+    # shellcheck disable=SC2086
+    TEST_FAULT=persist-fail PATH=$STUBS:$PATH inst $args >"$T/out" 2>&1; rc=$?
+    chmod 755 "$XDG_CONFIG_HOME/glib-2.0/settings"
+    check "V1 ${args:-install}: exit non-zero (rc=$rc), although the writer read back OK" bash -c "test $rc -ne 0 && grep -q 'read back OK' '$T/out' && grep -q 'a separate process reads other lists' '$T/out'"
+    check "V1 ${args:-install}: both lists unchanged as a separate process sees them" test "$(lists)" = "$before"
+done
 
 echo
 echo "RESULT: $PASS passed, $FAIL failed"

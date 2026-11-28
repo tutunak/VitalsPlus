@@ -1,15 +1,12 @@
 {
-  "description": "A glimpse into your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats. This is a one stop shop to monitor all of your vital sensors. Uses asynchronous polling to provide a smooth user experience. Feature requests or bugs? Please use GitHub.",
-  "gettext-domain": "vitals",
-  "name": "Vitals (fork)",
-  "settings-schema": "org.gnome.shell.extensions.vitals",
+  "description": "A glimpse into your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats. This is a one stop shop to monitor all of your vital sensors. Uses asynchronous polling to provide a smooth user experience. Can show a desktop notification when memory usage crosses a warning or critical threshold. Feature requests or bugs? Please use https://github.com/tutunak/VitalsPlus/issues. A fork of Vitals by corecoding.",
+  "gettext-domain": "vitals-plus",
+  "name": "Vitals Plus",
+  "settings-schema": "org.gnome.shell.extensions.vitals-plus",
   "shell-version": [
     "45", "46", "47", "48", "49", "50", "51"
   ],
-  "url": "https://github.com/tutunak/Vitals",
-  "uuid": "vitals-fork@tutunak.github.io",
-  "version": 86,
-  "donations": {
-      "paypal": "corecoding"
-  }
+  "url": "https://github.com/tutunak/VitalsPlus",
+  "uuid": "vitals-plus@tutunak.github.io",
+  "version": 86
 }

@@ -22,7 +22,7 @@ import {Notifier} from './notifier.js';
 let vitalsMenu;
 
 var VitalsMenuButton = GObject.registerClass({
-    GTypeName: 'VitalsForkMenuButton',
+    GTypeName: 'VitalsPlusMenuButton',
 }, class VitalsMenuButton extends PanelMenu.Button {
     _init(extensionObject) {
         super._init(Clutter.ActorAlign.FILL);
@@ -55,7 +55,7 @@ var VitalsMenuButton = GObject.registerClass({
             y_align: Clutter.ActorAlign.CENTER,
             reactive: true,
             x_expand: true,
-            style_class: 'vitals-panel-menu'
+            style_class: 'vitals-plus-panel-menu'
         });
 
         this._drawMenu();
@@ -121,11 +121,11 @@ var VitalsMenuButton = GObject.registerClass({
 
         let item = new PopupMenu.PopupBaseMenuItem({
             reactive: false,
-            style_class: 'vitals-menu-button-container'
+            style_class: 'vitals-plus-menu-button-container'
         });
 
         let customButtonBox = new St.BoxLayout({
-            style_class: 'vitals-button-box',
+            style_class: 'vitals-plus-button-box',
             clip_to_allocation: true,
             x_align: Clutter.ActorAlign.CENTER,
             y_align: Clutter.ActorAlign.CENTER,
@@ -203,7 +203,7 @@ var VitalsMenuButton = GObject.registerClass({
 
     _createRoundButton(iconName) {
         let button = new St.Button({
-            style_class: 'button vitals-button-action'
+            style_class: 'button vitals-plus-button-action'
         });
 
         button.child = new St.Icon({
@@ -259,7 +259,7 @@ var VitalsMenuButton = GObject.registerClass({
 
     _createHotItem(key, value, gicon, style) {
         let item = new St.BoxLayout({
-            style_class: 'vitals-panel-item',
+            style_class: 'vitals-plus-panel-item',
         });
         this._hotItems[key] = item;
         this._menuLayout.add_child(item);
@@ -274,7 +274,7 @@ var VitalsMenuButton = GObject.registerClass({
         if (key == '_default_icon_') return;
 
         let label = new St.Label({
-            style_class: 'vitals-panel-label',
+            style_class: 'vitals-plus-panel-label',
             text: (value)?value:'\u2026', // ...
             style: style || null,
             y_expand: true,
@@ -481,7 +481,7 @@ var VitalsMenuButton = GObject.registerClass({
         let iconStyle = this._settings.get_int('icon-style') === 1 ? 'gnome' : 'original';
 
         let icon = new St.Icon({
-          style_class: `system-status-icon vitals-panel-icon vitals-panel-icon-${panelType} vitals-panel-icon-${iconStyle}`,
+          style_class: `system-status-icon vitals-plus-panel-icon vitals-plus-panel-icon-${panelType} vitals-plus-panel-icon-${iconStyle}`,
             reactive: true
         });
 
@@ -685,7 +685,7 @@ export default class VitalsExtension extends Extension {
     enable() {
         vitalsMenu = new VitalsMenuButton(this);
         let position = vitalsMenu._positionInPanel();
-        Main.panel.addToStatusArea('vitalsMenu', vitalsMenu, position[1], position[0]);
+        Main.panel.addToStatusArea('vitalsPlusMenu', vitalsMenu, position[1], position[0]);
     }
 
     disable() {

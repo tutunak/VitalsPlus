@@ -43,11 +43,12 @@ host:  run.py (driver, stdlib Python)
   work dir, stages into it, launches the unit, watches it, and afterwards re-checks the evidence, scans the
   Shell log, re-hashes dconf and scans for leftover processes.
 - **Staging** (host, into the work dir only): the release zip's file set from the checkout (or `--source-dir`)
-  — everything but dotfiles, `README.md`, `AGENTS.md`, `howtouse.gif`, `tools/`, `*.po`, `vitals.pot` and a
-  stale `gschemas.compiled`, as in `.github/workflows/main.yml` — then `msgfmt` for each locale and
-  `glib-compile-schemas --strict`, into `data/gnome-shell/extensions/<uuid>/`; the probe extension next to it.
-  The uuid, name and schema id are read from `metadata.json`, never hard-coded; the uuid must be a single path
-  component (no `/`, `.` or `..`). The source dir is opened once and walked by descriptor: each subdirectory is
+  — everything but dotfiles, `README.md`, `AGENTS.md`, `howtouse.gif`, `tools/`, `*.po`, `<domain>.pot` and a
+  stale `gschemas.compiled`, as in `.github/workflows/main.yml` — then `msgfmt` for each locale's `<domain>.po`
+  and `glib-compile-schemas --strict`, into `data/gnome-shell/extensions/<uuid>/`; the probe extension next to it.
+  Committed `.mo` files are not copied: every `<domain>.mo` that runs was compiled by the staging itself.
+  The uuid, name, gettext domain and schema id are read from `metadata.json`, never hard-coded; the uuid and the
+  domain must be single path components (no `/`, `.` or `..`). The source dir is opened once and walked by descriptor: each subdirectory is
   opened relative to its parent's fd with `O_DIRECTORY|O_NOFOLLOW` and each file read relative to its directory's
   fd with `O_NOFOLLOW`, so a directory swapped for a symlink mid-walk is refused, not followed. Symlinks and
   non-regular files are refused, and `msgfmt` gets each `.po` on stdin, so nothing outside the source tree (e.g.

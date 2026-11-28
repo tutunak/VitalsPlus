@@ -1,0 +1,553 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"POT-Creation-Date: 2022-04-10 21:29+0200\n"
+"PO-Revision-Date: \n"
+"Last-Translator: Elias Arno Eskelinen <elias.eskelinen@protonmail.com>\n"
+"Language-Team: \n"
+"Language: fi_FI\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"POT-Revision-Date: 2018-12-29 10:26+0100\n"
+"X-Generator: Poedit 2.4.2\n"
+"X-Poedit-Basepath: ..\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Poedit-SearchPath-0: values.js\n"
+"X-Poedit-SearchPath-1: sensors.js\n"
+"X-Poedit-SearchPath-2: prefs.js\n"
+"X-Poedit-SearchPath-3: notifications.js\n"
+"X-Poedit-SearchPath-4: menuItem.js\n"
+"X-Poedit-SearchPath-5: extension.js\n"
+"X-Poedit-SearchPath-6: schemas/prefs.ui\n"
+
+#: extension.js:129
+msgid "Refresh"
+msgstr "Virkistä"
+
+#: extension.js:147
+msgid "System Monitor"
+msgstr "Järjestelmänvalvonta"
+
+#: extension.js:155
+msgid "Preferences"
+msgstr "Asetukset"
+
+#: prefs.ui:42 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:81
+msgid "Include public IP address"
+msgstr "Sisällytä julkinen IP-osoite"
+
+#: prefs.ui:70
+msgid "Format"
+msgstr "Muoto"
+
+#: prefs.ui:78
+msgid "Bytes"
+msgstr "Tavut"
+
+#: prefs.ui:79
+msgid "Bits"
+msgstr "Bitit"
+
+#: prefs.ui:121
+msgid "General"
+msgstr "Yleinen"
+
+#: prefs.ui:149 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:11
+msgid "Seconds between updates"
+msgstr "Sekunnit virkistysten välillä"
+
+#: prefs.ui:184 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:16
+msgid "Position in panel"
+msgstr "Sijainti paneelissa"
+
+#: prefs.ui:193
+msgid "Left"
+msgstr "Vasemmalla"
+
+#: prefs.ui:194
+msgid "Center"
+msgstr "Keskellä"
+
+#: prefs.ui:195
+msgid "Right"
+msgstr "Oikealla"
+
+#: prefs.ui:196
+#, fuzzy
+msgid "Far Left"
+msgstr "Vasemmalla"
+
+#: prefs.ui:197
+#, fuzzy
+msgid "Far Right"
+msgstr "Oikealla"
+
+#: prefs.ui:220 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:21
+msgid "Use higher precision"
+msgstr "Käytä korkeampaa tarkkuutta"
+
+#: prefs.ui:247 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:26
+msgid "Alphabetize sensors"
+msgstr "Luetteloi anturit aakkosjärjestyksessä"
+
+#: prefs.ui:274 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:31
+msgid "Hide zero values"
+msgstr "Piilota tyhjät arvot"
+
+#: prefs.ui:301
+msgid "Use fixed widths"
+msgstr ""
+
+#: prefs.ui:328 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:121
+msgid "Hide icons in top bar"
+msgstr ""
+
+#: prefs.ui:352
+msgid "About"
+msgstr "Tietoja"
+
+#: prefs.ui:367
+#, fuzzy
+#| msgid ""
+#| "Feature requests or bugs? Please visit <a "
+#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
+#| "warranty, expressed or implied. <a "
+#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
+#| "useful."
+msgid ""
+"Feature requests or bugs? Please visit <a "
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
+"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
+"No warranty, expressed or implied."
+msgstr ""
+"Onko sinulla ominaisuuspyyntöjä tai oletko löytänyt bugeja? Käy osoitteessa "
+"<a href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. "
+"Ohjelmisto ei sisällä minkäänlaisia takuuta, ilmaistua taiko epäsuoraa. <a "
+"href=\"https://corecoding.com/donate.php\">Lahjoita</a> jos pidät tätä "
+"ohjelmistoa hyödyllisenä."
+
+#: prefs.ui:394
+msgid "Sensors"
+msgstr "Anturit"
+
+#: prefs.ui:422 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:36
+msgid "Monitor temperature"
+msgstr "Valvo lämpötilaa"
+
+#: prefs.ui:473 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:46
+msgid "Monitor voltage"
+msgstr "Valvo jännitettä"
+
+#: prefs.ui:501 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:51
+msgid "Monitor fan"
+msgstr "Valvo tuuletinta"
+
+#: prefs.ui:529 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:56
+msgid "Monitor memory"
+msgstr "Valvo muistia"
+
+#: prefs.ui:580 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:61
+msgid "Monitor processor"
+msgstr "Valvo suoritinta"
+
+#: prefs.ui:608 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:66
+msgid "Monitor system"
+msgstr "Valvo järjestelmää"
+
+#: prefs.ui:636 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:76
+msgid "Monitor network"
+msgstr "Valvo verkkoa"
+
+#: prefs.ui:687 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:71
+msgid "Monitor storage"
+msgstr "Valvo tallennustilaa"
+
+#: prefs.ui:738 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:96
+#, fuzzy
+msgid "Monitor battery"
+msgstr "Valvo muistia"
+
+#: prefs.ui:817
+msgid "Path"
+msgstr "Polku"
+
+#: prefs.ui:849 prefs.ui:958
+msgid "Measurement"
+msgstr ""
+
+#: prefs.ui:903
+msgid "Unit"
+msgstr "Yksikkö"
+
+#: prefs.ui:1012
+msgid "Display Battery"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:6
+#, fuzzy
+msgid "Sensors to show in panel"
+msgstr "Sijainti paneelissa"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:7
+msgid "List of sensors to be shown in the panel"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:12
+msgid "Delay between sensor polling"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:17
+msgid "Position in Panel ('left', 'center', 'right')"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:22
+msgid "Show one extra digit after decimal"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:27
+msgid "Display sensors in alphabetical order"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:32
+msgid "Hide data from sensors that are invalid"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:37
+msgid "Display temperature of various components"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:41
+#, fuzzy
+msgid "Temperature unit"
+msgstr "Lämpötila"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:42
+msgid ""
+"The unit ('centigrade' or 'fahrenheit') the extension should display the "
+"temperature in"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:47
+msgid "Display voltage of various components"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:52
+msgid "Display fan rotation per minute"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:57
+msgid "Display memory information"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:62
+msgid "Display processor information"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:67
+msgid "Display system information"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:72
+msgid "Display storage information"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:77
+msgid "Display network information"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:82
+msgid "Display public IP address of internet connection"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:86
+msgid "Network speed format"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:87
+msgid "Should speed display in bits or bytes?"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:91
+#, fuzzy
+msgid "Storage path"
+msgstr "Tallennustila"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:92
+msgid "Storage path for monitoring"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:97
+#, fuzzy
+msgid "Monitor battery health"
+msgstr "Valvo lämpötilaa"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:101
+msgid "Memory measurement"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:102
+msgid "Can use gigabyte or gibibyte for memory"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:106
+#, fuzzy
+msgid "Storage measurement"
+msgstr "Tallennustilan Asetukset"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:107
+msgid "Can use gigabyte or gibibyte for storage"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:111
+msgid "Battery slot to monitor"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:112
+msgid "Which numerical battery slot should vitals monitor"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:116
+msgid "Use fixed widths in top bar"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:117
+msgid "Keep sensors in top bar from jumping around"
+msgstr ""
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:122
+msgid "Keep top bar clean by only showing sensor values"
+msgstr ""
+
+#: sensors.js:42
+#, fuzzy
+msgid "Temperature"
+msgstr "Lämpötila"
+
+#: sensors.js:43 sensors.js:307 sensors.js:337
+msgid "Voltage"
+msgstr "Jännite"
+
+#: sensors.js:44
+msgid "Fan"
+msgstr "Tuuletin"
+
+#: sensors.js:45
+msgid "Memory"
+msgstr "Muisti"
+
+#: sensors.js:46
+msgid "Processor"
+msgstr "Suoritin"
+
+#: sensors.js:47
+msgid "System"
+msgstr "Järjestelmä"
+
+#: sensors.js:48
+msgid "Network"
+msgstr "Verkko"
+
+#: sensors.js:49
+#, fuzzy
+msgid "Storage"
+msgstr "Tallennustila"
+
+#: sensors.js:76
+msgid "Public IP"
+msgstr "Julkinen IP"
+
+#: sensors.js:144
+msgid "Usage"
+msgstr "Käyttöaste"
+
+#: sensors.js:145
+#, fuzzy
+msgid "memory"
+msgstr "Muisti"
+
+#: sensors.js:146
+msgid "Physical"
+msgstr "Fyysinen"
+
+#: sensors.js:147
+msgid "Available"
+msgstr "Saatavilla"
+
+#: sensors.js:148
+msgid "Allocated"
+msgstr "Varattu"
+
+#: sensors.js:149
+msgid "Swap"
+msgstr "Vaihtaa"
+
+#: sensors.js:189
+msgid "Average"
+msgstr "Keskiarvo"
+
+#: sensors.js:190
+#, fuzzy
+msgid "processor"
+msgstr "Suoritin"
+
+#: sensors.js:192
+#, javascript-format
+msgid "Core %d"
+msgstr "Ydin %d"
+
+#: sensors.js:236
+msgid "Frequency"
+msgstr "Taajuus"
+
+#: sensors.js:237
+msgid "Boost"
+msgstr "Boost-taajuus"
+
+#: sensors.js:238
+msgid "Vendor"
+msgstr ""
+
+#: sensors.js:239
+msgid "Bogomips"
+msgstr ""
+
+#: sensors.js:240
+msgid "Sockets"
+msgstr ""
+
+#: sensors.js:241
+msgid "Cache"
+msgstr ""
+
+#: sensors.js:250
+msgid "Open Files"
+msgstr "Tiedostoja Avoinna"
+
+#: sensors.js:258
+msgid "Load 1m"
+msgstr "Kuormitus 1m"
+
+#: sensors.js:259
+#, fuzzy
+msgid "system"
+msgstr "Järjestelmä"
+
+#: sensors.js:260
+msgid "Load 5m"
+msgstr "Kuormitus 5m"
+
+#: sensors.js:261
+msgid "Load 15m"
+msgstr "Kuormitus 15m"
+
+#: sensors.js:262
+msgid "Threads Active"
+msgstr "Aktiivisia Säikeitä"
+
+#: sensors.js:263
+msgid "Threads Total"
+msgstr "Säikeitä Yhteensä"
+
+#: sensors.js:269
+msgid "Uptime"
+msgstr "Käyntiaika"
+
+#: sensors.js:273
+msgid "Process Time"
+msgstr "Prosessin Pituus"
+
+#: sensors.js:290
+msgid "State"
+msgstr ""
+
+#: sensors.js:295
+msgid "Cycles"
+msgstr ""
+
+#: sensors.js:300 sensors.js:330
+msgid "Energy (full)"
+msgstr ""
+
+#: sensors.js:302 sensors.js:332
+msgid "Capacity"
+msgstr ""
+
+#: sensors.js:303 sensors.js:333
+msgid "Energy (design)"
+msgstr ""
+
+#: sensors.js:311 sensors.js:340
+msgid "Rate"
+msgstr ""
+
+#: sensors.js:312 sensors.js:341
+#, fuzzy
+msgid "battery"
+msgstr "Valvo muistia"
+
+#: sensors.js:316 sensors.js:344
+msgid "Energy (now)"
+msgstr ""
+
+#: sensors.js:322 sensors.js:350
+msgid "Percentage"
+msgstr ""
+
+#: sensors.js:411
+msgid "WiFi Link Quality"
+msgstr ""
+
+#: sensors.js:412
+msgid "WiFi Signal Level"
+msgstr ""
+
+#: sensors.js:432
+msgid "ARC Target"
+msgstr ""
+
+#: sensors.js:433
+#, fuzzy
+msgid "ARC Maximum"
+msgstr "Maksimi "
+
+#: sensors.js:434
+msgid "ARC Current"
+msgstr ""
+
+#: sensors.js:445
+msgid "Read total"
+msgstr "Dataa luettu"
+
+#: sensors.js:446
+msgid "Write total"
+msgstr "Dataa kirjoitettu"
+
+#: sensors.js:447
+msgid "Read rate"
+msgstr "Dataa luettu/sekunti"
+
+#: sensors.js:448
+msgid "Write rate"
+msgstr "Dataa kirjoitettu/sekunti"
+
+#: sensors.js:467
+msgid "Total"
+msgstr "Yhteensä"
+
+#: sensors.js:468
+msgid "Used"
+msgstr "Käytetty"
+
+#: sensors.js:469
+msgid "Reserved"
+msgstr "Varattu"
+
+#: sensors.js:470
+msgid "Free"
+msgstr "Vapaana"
+
+#: sensors.js:471
+#, fuzzy
+msgid "storage"
+msgstr "Valvo tallennustilaa"

@@ -1,0 +1,538 @@
+# Catalan translation for gnome-shell-extension-vitals.
+#
+# This file is distributed under the same license as the
+# gnome-shell-extension-vitals package.
+#
+# Federico Trillo <aguasmenores@protonmail.com>, 2019
+# Daniel Talens <dtalens@dtalens.com>, 2026
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: \n"
+"POT-Creation-Date: 2022-04-10 21:29+0200\n"
+"PO-Revision-Date: \n"
+"Last-Translator: Daniel Talens <dtalens@dtalens.com>\n"
+"Language-Team: \n"
+"Language: ca\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"X-Generator: Poedit 3.8\n"
+
+#: extension.js:129
+msgid "Refresh"
+msgstr "Actualitza"
+
+#: extension.js:147
+msgid "System Monitor"
+msgstr "Monitor de sistema"
+
+#: extension.js:155
+msgid "Preferences"
+msgstr "Preferències"
+
+#: prefs.ui:42 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:81
+msgid "Include public IP address"
+msgstr "Inclou l'adreça IP pública"
+
+#: prefs.ui:70
+msgid "Format"
+msgstr "Format"
+
+#: prefs.ui:78
+msgid "Bytes"
+msgstr "Bytes"
+
+#: prefs.ui:79
+msgid "Bits"
+msgstr "Bits"
+
+#: prefs.ui:121
+msgid "General"
+msgstr "General"
+
+#: prefs.ui:149 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:11
+msgid "Seconds between updates"
+msgstr "Segons entre actualitzacions"
+
+#: prefs.ui:184 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:16
+msgid "Position in panel"
+msgstr "Posició al tauler"
+
+#: prefs.ui:193
+msgid "Left"
+msgstr "Esquerra"
+
+#: prefs.ui:194
+msgid "Center"
+msgstr "Centre"
+
+#: prefs.ui:195
+msgid "Right"
+msgstr "Dreta"
+
+#: prefs.ui:196
+msgid "Far Left"
+msgstr "Extrem esquerre"
+
+#: prefs.ui:197
+msgid "Far Right"
+msgstr "Extrem dret"
+
+#: prefs.ui:220 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:21
+msgid "Use higher precision"
+msgstr "Utilitza més precisió"
+
+#: prefs.ui:247 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:26
+msgid "Alphabetize sensors"
+msgstr "Ordena els sensors alfabèticament"
+
+#: prefs.ui:274 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:31
+msgid "Hide zero values"
+msgstr "Amaga els valors zero"
+
+#: prefs.ui:301
+msgid "Use fixed widths"
+msgstr "Utilitza amplades fixes"
+
+#: prefs.ui:328 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:121
+msgid "Hide icons in top bar"
+msgstr "Amaga les icones a la barra superior"
+
+#: prefs.ui:352
+msgid "About"
+msgstr "Quant a"
+
+#: prefs.ui:367
+#, fuzzy
+#| msgid ""
+#| "Feature requests or bugs? Please visit <a "
+#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
+#| "warranty, expressed or implied. <a "
+#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
+#| "useful."
+msgid ""
+"Feature requests or bugs? Please visit <a "
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
+"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
+"No warranty, expressed or implied."
+msgstr ""
+"Voleu demanar noves funcionalitats o informar d'errors? Visiteu <a href=\"https://github.com/"
+"corecoding/Vitals/issues\">GitHub</a>. Sense cap garantia, expressa o "
+"implícita. <a href=\"https://corecoding.com/donate.php\">Feu una donació</"
+"a> si us ha resultat útil."
+
+#: prefs.ui:394
+msgid "Sensors"
+msgstr "Sensors"
+
+#: prefs.ui:422 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:36
+msgid "Monitor temperature"
+msgstr "Monitor de temperatura"
+
+#: prefs.ui:473 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:46
+msgid "Monitor voltage"
+msgstr "Monitor de voltatge"
+
+#: prefs.ui:501 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:51
+msgid "Monitor fan"
+msgstr "Monitor de ventilador"
+
+#: prefs.ui:529 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:56
+msgid "Monitor memory"
+msgstr "Monitor de memòria"
+
+#: prefs.ui:580 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:61
+msgid "Monitor processor"
+msgstr "Monitor de processador"
+
+#: prefs.ui:608 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:66
+msgid "Monitor system"
+msgstr "Monitor de sistema"
+
+#: prefs.ui:636 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:76
+msgid "Monitor network"
+msgstr "Monitor de xarxa"
+
+#: prefs.ui:687 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:71
+msgid "Monitor storage"
+msgstr "Monitor d'emmagatzematge"
+
+#: prefs.ui:738 schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:96
+msgid "Monitor battery"
+msgstr "Monitor de bateria"
+
+#: prefs.ui:817
+msgid "Path"
+msgstr "Ruta"
+
+#: prefs.ui:849 prefs.ui:958
+msgid "Measurement"
+msgstr "Mesura"
+
+#: prefs.ui:903
+msgid "Unit"
+msgstr "Unitat"
+
+#: prefs.ui:1012
+msgid "Display Battery"
+msgstr "Mostra la bateria"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:6
+msgid "Sensors to show in panel"
+msgstr "Sensors que es mostraran al tauler"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:7
+msgid "List of sensors to be shown in the panel"
+msgstr "Llista de sensors que es mostraran al tauler"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:12
+msgid "Delay between sensor polling"
+msgstr "Retard entre sondejos de sensors"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:17
+msgid "Position in Panel ('left', 'center', 'right')"
+msgstr "Posició al tauler ('esquerra', 'centre', 'dreta')"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:22
+msgid "Show one extra digit after decimal"
+msgstr "Mostra un dígit addicional després del decimal"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:27
+msgid "Display sensors in alphabetical order"
+msgstr "Mostra els sensors per ordre alfabètic"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:32
+msgid "Hide data from sensors that are invalid"
+msgstr "Amaga les dades dels sensors que no són vàlids"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:37
+msgid "Display temperature of various components"
+msgstr "Mostra la temperatura de diversos components"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:41
+msgid "Temperature unit"
+msgstr "Unitat de temperatura"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:42
+msgid ""
+"The unit ('centigrade' or 'fahrenheit') the extension should display the "
+"temperature in"
+msgstr ""
+"La unitat ('centígrads' o 'fahrenheit') en què l'extensió ha de mostrar la "
+"temperatura"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:47
+msgid "Display voltage of various components"
+msgstr "Mostra el voltatge de diversos components"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:52
+msgid "Display fan rotation per minute"
+msgstr "Mostra la rotació del ventilador per minut"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:57
+msgid "Display memory information"
+msgstr "Mostra la informació de memòria"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:62
+msgid "Display processor information"
+msgstr "Mostra la informació del processador"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:67
+msgid "Display system information"
+msgstr "Mostra la informació del sistema"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:72
+msgid "Display storage information"
+msgstr "Mostra la informació d'emmagatzematge"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:77
+msgid "Display network information"
+msgstr "Mostra la informació de xarxa"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:82
+msgid "Display public IP address of internet connection"
+msgstr "Mostra l'adreça IP pública de la connexió a Internet"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:86
+msgid "Network speed format"
+msgstr "Format de velocitat de xarxa"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:87
+msgid "Should speed display in bits or bytes?"
+msgstr "La velocitat s'ha de mostrar en bits o en bytes?"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:91
+msgid "Storage path"
+msgstr "Ruta d'emmagatzematge"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:92
+msgid "Storage path for monitoring"
+msgstr "Ruta d'emmagatzematge per a la monitorització"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:97
+msgid "Monitor battery health"
+msgstr "Monitor de la salut de la bateria"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:101
+msgid "Memory measurement"
+msgstr "Mesurament de la memòria"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:102
+msgid "Can use gigabyte or gibibyte for memory"
+msgstr "Podeu utilitzar gigabyte o gibibyte per a la memòria"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:106
+msgid "Storage measurement"
+msgstr "Mesures d'emmagatzematge"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:107
+msgid "Can use gigabyte or gibibyte for storage"
+msgstr "Podeu utilitzar gigabyte o gibibyte per a l'emmagatzematge"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:111
+msgid "Battery slot to monitor"
+msgstr "Ranura de bateria que cal monitoritzar"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:112
+msgid "Which numerical battery slot should vitals monitor"
+msgstr "Quina ranura numèrica de bateria ha de monitoritzar Vitals"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:116
+msgid "Use fixed widths in top bar"
+msgstr "Utilitza amplades fixes a la barra superior"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:117
+msgid "Keep sensors in top bar from jumping around"
+msgstr ""
+"Evita que els sensors de la barra superior saltin d'un costat a l'altre"
+
+#: schemas/org.gnome.shell.extensions.vitals-plus.gschema.xml:122
+msgid "Keep top bar clean by only showing sensor values"
+msgstr "Manté la barra superior neta mostrant només els valors del sensor"
+
+#: sensors.js:42
+msgid "Temperature"
+msgstr "Temperatura"
+
+#: sensors.js:43 sensors.js:307 sensors.js:337
+msgid "Voltage"
+msgstr "Voltatge"
+
+#: sensors.js:44
+msgid "Fan"
+msgstr "Ventilador"
+
+#: sensors.js:45
+msgid "Memory"
+msgstr "Memòria"
+
+#: sensors.js:46
+msgid "Processor"
+msgstr "Processador"
+
+#: sensors.js:47
+msgid "System"
+msgstr "Sistema"
+
+#: sensors.js:48
+msgid "Network"
+msgstr "Xarxa"
+
+#: sensors.js:49
+msgid "Storage"
+msgstr "Emmagatzematge"
+
+#: sensors.js:76
+msgid "Public IP"
+msgstr "IP pública"
+
+#: sensors.js:144
+msgid "Usage"
+msgstr "Ús"
+
+#: sensors.js:145
+msgid "memory"
+msgstr "memòria"
+
+#: sensors.js:146
+msgid "Physical"
+msgstr "Física"
+
+#: sensors.js:147
+msgid "Available"
+msgstr "Disponible"
+
+#: sensors.js:148
+msgid "Allocated"
+msgstr "Assignada"
+
+#: sensors.js:149
+msgid "Swap"
+msgstr "Intercanvi"
+
+#: sensors.js:189
+msgid "Average"
+msgstr "Mitjana"
+
+#: sensors.js:190
+msgid "processor"
+msgstr "processador"
+
+#: sensors.js:192
+#, javascript-format
+msgid "Core %d"
+msgstr "Nucli %d"
+
+#: sensors.js:236
+msgid "Frequency"
+msgstr "Freqüència mitjana"
+
+#: sensors.js:237
+msgid "Boost"
+msgstr "Turbo"
+
+#: sensors.js:238
+msgid "Vendor"
+msgstr "Fabricant"
+
+#: sensors.js:239
+msgid "Bogomips"
+msgstr "Bogomips"
+
+#: sensors.js:240
+msgid "Sockets"
+msgstr "Sòcols"
+
+#: sensors.js:241
+msgid "Cache"
+msgstr "Memòria cau"
+
+#: sensors.js:250
+msgid "Open Files"
+msgstr "Fitxers oberts"
+
+#: sensors.js:258
+msgid "Load 1m"
+msgstr "Càrrega (1m)"
+
+#: sensors.js:259
+msgid "system"
+msgstr "sistema"
+
+#: sensors.js:260
+msgid "Load 5m"
+msgstr "Càrrega (5m)"
+
+#: sensors.js:261
+msgid "Load 15m"
+msgstr "Càrrega (15m)"
+
+#: sensors.js:262
+msgid "Threads Active"
+msgstr "Fils actius"
+
+#: sensors.js:263
+msgid "Threads Total"
+msgstr "Total de fils"
+
+#: sensors.js:269
+msgid "Uptime"
+msgstr "Temps de funcionament"
+
+#: sensors.js:273
+msgid "Process Time"
+msgstr "Temps actiu mitjà"
+
+#: sensors.js:290
+msgid "State"
+msgstr "Estat"
+
+#: sensors.js:295
+msgid "Cycles"
+msgstr "Cicles"
+
+#: sensors.js:300 sensors.js:330
+msgid "Energy (full)"
+msgstr "Energia (plena)"
+
+#: sensors.js:302 sensors.js:332
+msgid "Capacity"
+msgstr "Capacitat"
+
+#: sensors.js:303 sensors.js:333
+msgid "Energy (design)"
+msgstr "Energia (disseny)"
+
+#: sensors.js:311 sensors.js:340
+msgid "Rate"
+msgstr "Taxa"
+
+#: sensors.js:312 sensors.js:341
+msgid "battery"
+msgstr "bateria"
+
+#: sensors.js:316 sensors.js:344
+msgid "Energy (now)"
+msgstr "Energia (actual)"
+
+#: sensors.js:322 sensors.js:350
+msgid "Percentage"
+msgstr "Percentatge"
+
+#: sensors.js:411
+msgid "WiFi Link Quality"
+msgstr "Qualitat de l'enllaç WiFi"
+
+#: sensors.js:412
+msgid "WiFi Signal Level"
+msgstr "Nivell de senyal wifi"
+
+#: sensors.js:432
+msgid "ARC Target"
+msgstr "ARC objectiu"
+
+#: sensors.js:433
+msgid "ARC Maximum"
+msgstr "ARC màxim"
+
+#: sensors.js:434
+msgid "ARC Current"
+msgstr "ARC actual"
+
+#: sensors.js:445
+msgid "Read total"
+msgstr "Total lectura"
+
+#: sensors.js:446
+msgid "Write total"
+msgstr "Total escriptura"
+
+#: sensors.js:447
+msgid "Read rate"
+msgstr "Taxa lectura"
+
+#: sensors.js:448
+msgid "Write rate"
+msgstr "Taxa escriptura"
+
+#: sensors.js:467
+msgid "Total"
+msgstr "Total"
+
+#: sensors.js:468
+msgid "Used"
+msgstr "Usat"
+
+#: sensors.js:469
+msgid "Reserved"
+msgstr "Reservat"
+
+#: sensors.js:470
+msgid "Free"
+msgstr "Lliure"
+
+#: sensors.js:471
+msgid "storage"
+msgstr "emmagatzematge"

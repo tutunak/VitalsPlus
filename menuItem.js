@@ -4,7 +4,7 @@ import St from 'gi://St'
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 export const MenuItem = GObject.registerClass({
-    GTypeName: 'VitalsForkMenuItem',
+    GTypeName: 'VitalsPlusMenuItem',
 
     Signals: {
         'toggle': { param_types: [Clutter.Event.$gtype] },

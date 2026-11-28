@@ -1,37 +1,34 @@
-Vitals
+Vitals Plus
 ====================================
+
+A fork of [Vitals by corecoding](https://github.com/corecoding/Vitals).
+
+Vitals Plus is a GNOME Shell extension for displaying your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats in your GNOME Shell's top menu bar. This is a one stop shop to monitor all of your vital sensors. It uses asynchronous polling to provide a smooth user experience.
+
+![How it works](howtouse.gif)
 
 ## This fork
 
-This is [tutunak/Vitals](https://github.com/tutunak/Vitals), a fork of [corecoding/Vitals](https://github.com/corecoding/Vitals). It installs as its own extension (`vitals-fork@tutunak.github.io`, shown as "Vitals (fork)"), so upstream updates from extensions.gnome.org never overwrite it. It keeps upstream's settings schema, so your Vitals settings carry over.
+Vitals Plus ([tutunak/VitalsPlus](https://github.com/tutunak/VitalsPlus)) is a fork of [corecoding/Vitals](https://github.com/corecoding/Vitals). It is its own extension: uuid `vitals-plus@tutunak.github.io`, settings at `/org/gnome/shell/extensions/vitals-plus/`, gettext domain `vitals-plus`. It shares no settings, type names or top-bar slot with the original, and updates of the original never overwrite it.
 
-**Differs from upstream:** memory usage notifications, requested in [corecoding/Vitals#617](https://github.com/corecoding/Vitals/issues/617) (a desktop notification when a sensor, e.g. free memory, crosses a threshold).
+**Differs from upstream:**
 
-**Install** (replaces the original Vitals, which stays installed but switched off):
+- Memory usage notifications, requested in [corecoding/Vitals#617](https://github.com/corecoding/Vitals/issues/617): a desktop notification when memory usage crosses a warning or critical threshold.
+- The public IP lookup uses api.ipify.org by default instead of the upstream author's server. "Core Coding" is still a choice in the preferences.
 
-    tools/install.sh
+Feature requests or bugs: [github.com/tutunak/VitalsPlus/issues](https://github.com/tutunak/VitalsPlus/issues).
 
-The script builds the extension from this checkout, installs it into `~/.local/share/gnome-shell/extensions/`, and in one settings change selects the fork and deselects the original. The switch takes effect in a fresh Shell: log out and back in (Wayland) or press Alt+F2, `r` (X11). `tools/install.sh --help` lists the options (`--dry-run`, `--pack-only DIR`).
-
-**Go back to the original:**
-
-    tools/install.sh --restore-original
-
-This checks that the original is installed and loadable, then selects it again and deselects the fork. It deletes nothing. Log out and back in afterwards.
-
-Renaming the fork for extensions.gnome.org: see [tools/RENAMING.md](tools/RENAMING.md).
-
-Vitals is a GNOME Shell extension for displaying your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats in your GNOME Shell's top menu bar. This is a one stop shop to monitor all of your vital sensors. Vitals uses asynchronous polling to provide a smooth user experience.
-
-![How it works](https://raw.githubusercontent.com/corecoding/Vitals/main/howtouse.gif)
+Publishing on extensions.gnome.org: what the rename did and what is still open is in [tools/RENAMING.md](tools/RENAMING.md).
 
 ## Installation
+
+Vitals Plus is not on extensions.gnome.org, in Extension Manager or in the AUR yet. Install it from a checkout of this repository with `tools/install.sh`, which needs `zip`, `unzip`, `msgfmt` (gettext), `glib-compile-schemas`, `gsettings`, `gjs`, `python3` and `flock`.
 
 ### 1) Install support packages
 
 #### Ubuntu/Debian
 
-    sudo apt install gnome-shell-extension-manager gir1.2-gtop-2.0 lm-sensors
+    sudo apt install gir1.2-gtop-2.0 lm-sensors
 
 #### Fedora
 
@@ -45,70 +42,39 @@ Vitals is a GNOME Shell extension for displaying your computer's temperature, vo
 
     sudo zypper install libgtop-devel
 
-### 2) Install extension
+### 2) Install the extension
 
-#### Ubuntu/Debian
+    git clone https://github.com/tutunak/VitalsPlus.git
+    cd VitalsPlus
+    tools/install.sh
 
-#### &nbsp;&nbsp;&nbsp;&nbsp;Open the Extension Manager (installed above), search for Vitals and click Install.
+The script builds the extension from the checkout, installs it into `~/.local/share/gnome-shell/extensions/vitals-plus@tutunak.github.io/`, and in one settings change selects Vitals Plus and deselects the original Vitals (`Vitals@CoreCoding.com`) and this fork's earlier uuid (`vitals-fork@tutunak.github.io`). Both stay installed. The switch takes effect in a fresh Shell: log out and back in (Wayland) or press Alt+F2, `r` (X11). `tools/install.sh --help` lists the options (`--migrate-settings`, `--dry-run`, `--pack-only DIR`).
 
-#### Fedora
+**Coming from Vitals or from the earlier fork ("Vitals (fork)")?** Keep your settings:
 
-##### &nbsp;&nbsp;&nbsp;&nbsp;Visit [Gnome Extensions website](https://extensions.gnome.org/extension/1460/vitals/), search for Vitals and click switch (power on) icon.
-##### &nbsp;&nbsp;&nbsp;&nbsp; [<img src="https://raw.githubusercontent.com/andyholmes/gnome-shell-extensions-badge/master/get-it-on-ego.svg?sanitize=true" alt="Get it on GNOME Extensions" height="100" align="middle">][gextension]
+    tools/install.sh --migrate-settings
 
-#### Arch/Manjaro
+Both keep their settings at `/org/gnome/shell/extensions/vitals/`. The flag copies your values from there to the Vitals Plus path, in one change, and checks the result before switching. It copies only while Vitals Plus has no settings of its own, and it never changes the old path, so going back to the original keeps your settings. Close the preferences windows of Vitals and Vitals Plus first. Without the flag the script tells you in one line when there is something to copy.
 
-    git clone https://aur.archlinux.org/gnome-shell-extension-vitals-git.git/
-    cd gnome-shell-extension-vitals-git
+To update later: `git pull`, then `tools/install.sh` again.
 
-    # always verify content before installing
-    less PKGBUILD
-    makepkg
+### 3) Go back to the original Vitals
 
-    # example filename, different each release
-    pacman -U gnome-shell-extension-vitals-git-v52.0.4.r0.gb446cfc-1-any.pkg.tar.zst
+    tools/install.sh --restore-original
 
-### 3) Activate after installation
+This checks that the original is installed and loadable, then selects it again and deselects Vitals Plus (and the earlier fork's uuid). It deletes nothing and does not touch the extensions' own settings. Log out and back in afterwards. If the original is not installed, get it from [its page on extensions.gnome.org](https://extensions.gnome.org/extension/1460/vitals/) or follow [its README](https://github.com/corecoding/Vitals#installation).
 
-#### Ubuntu/Debian/Fedora
+### 4) Remove Vitals Plus
 
-##### &nbsp;&nbsp;&nbsp;&nbsp;At this point, Vitals should be running. If you reversed steps 1 and 2 above, you will need to restart your session by logging out and then back in.
+Switch to the original as above (or turn Vitals Plus off in the Extensions app), then delete its folder:
 
-#### Arch/Manjaro
-
-##### &nbsp;&nbsp;&nbsp;&nbsp;Open the Extensions application and toggle on Vitals
-
-## Beta testing
-
-##### Advanced users requesting bug fixes or asking for new features may occasionally be asked to help QA.
-
-### 1) Remove existing copy of Vitals
-
-##### &nbsp;&nbsp;&nbsp;&nbsp;Remove existing copy of vitals - expert users only!
-
-    rm -rI ~/.local/share/gnome-shell/extensions/Vitals@CoreCoding.com
-
-### 2) Clone from GitHub
-
-    mkdir -p ~/.local/share/gnome-shell/extensions
-    git clone https://github.com/corecoding/Vitals.git ~/.local/share/gnome-shell/extensions/Vitals@CoreCoding.com -b develop
-
-### 3) Compile Schemas
-
-    glib-compile-schemas --strict ~/.local/share/gnome-shell/extensions/Vitals\@CoreCoding.com/schemas/
-
-### 4) Activate develop version
-
-#### Ubuntu/Debian/Fedora
-
-##### &nbsp;&nbsp;&nbsp;&nbsp;You will need to restart your session by logging out and then back in.
-
-#### Arch/Manjaro
-
-##### &nbsp;&nbsp;&nbsp;&nbsp;Open the Extensions application and toggle on Vitals
+    rm -rI ~/.local/share/gnome-shell/extensions/vitals-plus@tutunak.github.io
 
 ## Credits
-Vitals was originally forked from [gnome-shell-extension-freon](https://github.com/UshakovVasilii/gnome-shell-extension-freon). I was having trouble finding an up to date, resource friendly and fully featured system monitoring tool. My biggest pet peeve was random system delays because of I/O blocking polls, and thus, the idea for Vitals was born! It has been refactored several times over, so most of the code is new or different.
+
+Vitals Plus is a fork of [Vitals](https://github.com/corecoding/Vitals) by corecoding (Chris Monahan). From the original README:
+
+> Vitals was originally forked from [gnome-shell-extension-freon](https://github.com/UshakovVasilii/gnome-shell-extension-freon). I was having trouble finding an up to date, resource friendly and fully featured system monitoring tool. My biggest pet peeve was random system delays because of I/O blocking polls, and thus, the idea for Vitals was born! It has been refactored several times over, so most of the code is new or different.
 
 ## Icons
 
@@ -127,21 +93,20 @@ Vitals was originally forked from [gnome-shell-extension-freon](https://github.c
 * (temperature | cpu)-symbolic.svg - designed by [daudix](https://github.com/daudix).
 
 ## Disclaimer
-Sensor data is obtained from the system using hwmon and GTop. Core Coding and the Vitals authors are not responsible for improperly represented data. No warranty expressed or implied.
+Sensor data is obtained from the system using hwmon and GTop. Core Coding and the authors of Vitals and Vitals Plus are not responsible for improperly represented data. No warranty expressed or implied.
 
 ## Development Commands
 
 | Description | Command |
 | --- | --- |
-| Launch preferences | `gnome-shell-extension-prefs Vitals@CoreCoding.com` |
-| View logs | ``journalctl --since="`date '+%Y-%m-%d %H:%M'`" -f \| grep Vitals`` |
+| Install from the checkout | `tools/install.sh` (see `tools/install.sh --help`) |
+| Launch preferences | `gnome-extensions prefs vitals-plus@tutunak.github.io` |
+| View logs | `journalctl -f -o cat /usr/bin/gnome-shell` |
 | Compile schemas | `glib-compile-schemas --strict schemas/` |
-| Compile translation file | `msgfmt vitals.po -o vitals.mo` |
-| Launch Wayland virtual window | `dbus-run-session -- gnome-shell --nested --wayland` |
-| Read hot-sensors value | `dconf read /org/gnome/shell/extensions/vitals/hot-sensors` |
-| Write hot-sensors value | `dconf write /org/gnome/shell/extensions/vitals/hot-sensors "['_memory_usage_', '_system_load_1m_']"`<br/>This value configures the list of sensors that show up in the panel. To specify a sensor name, click on the extension to show the drop-down menu, then take the category label and the label of the individual sensor, convert them to `snake_case`, and format them like this: `_category_sensor_`.|
-
-## Donations
-[Please consider donating if you find this extension useful.](https://corecoding.com/donate.php)
-
-[gextension]: https://extensions.gnome.org/extension/1460/vitals/
+| Compile translation file | `msgfmt locale/de/LC_MESSAGES/vitals-plus.po -o locale/de/LC_MESSAGES/vitals-plus.mo` |
+| Launch Wayland virtual window | `dbus-run-session -- gnome-shell --devkit --wayland` (GNOME 49+; GNOME 48 and earlier: `--nested --wayland`) |
+| Unit tests | `for f in tools/tests/*.test.js; do gjs -m "$f"; done` |
+| Installer tests (throwaway settings) | `bash tools/tests/install/run.sh` |
+| Headless Shell check | `python3 tools/e2e/run.py` (see [tools/e2e/README.md](tools/e2e/README.md)) |
+| Read hot-sensors value | `dconf read /org/gnome/shell/extensions/vitals-plus/hot-sensors` |
+| Write hot-sensors value | `dconf write /org/gnome/shell/extensions/vitals-plus/hot-sensors "['_memory_usage_', '_system_load_1m_']"`<br/>This value configures the list of sensors that show up in the panel. To specify a sensor name, click on the extension to show the drop-down menu, then take the category label and the label of the individual sensor, convert them to `snake_case`, and format them like this: `_category_sensor_`.|

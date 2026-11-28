@@ -922,7 +922,7 @@ class Settings {
     }
 }
 
-export default class VitalsPrefs extends ExtensionPreferences {
+export default class VitalsPlusPrefs extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         window._settings = this.getSettings();
 
@@ -940,6 +940,8 @@ export default class VitalsPrefs extends ExtensionPreferences {
         let stack = settings.builder.get_object('prefs-stack');
         let list = settings.builder.get_object('prefs-sidebar');
         let contentPage = settings.builder.get_object('prefs-content-page');
+        // The sidebar shows the extension's name from metadata.json, not a translated string.
+        settings.builder.get_object('prefs-sidebar-page').set_title(this.metadata.name);
 
         // Replace PreferencesWindow's bottom-tab navigation with the sidebar shell.
         window.get_content().set_child(root);

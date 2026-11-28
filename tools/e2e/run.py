@@ -38,7 +38,7 @@ SESSION_SERVICES = {
     'org.gnome.Shell.Extensions': '/usr/bin/gjs -m /usr/share/gnome-shell/org.gnome.Shell.Extensions',
 }
 # Top-level entries of the release zip that are not shipped (see .github/workflows/main.yml).
-ZIP_EXCLUDE_TOP = {'README.md', 'howtouse.gif', 'AGENTS.md', 'tools', 'vitals.zip'}
+ZIP_EXCLUDE_TOP = {'README.md', 'howtouse.gif', 'AGENTS.md', 'tools', 'vitals-plus.zip'}
 WORK_LAYOUT = ['cache', 'config', 'data', 'home', 'out', 'services', 'session.conf', 'state',
                'state.json', 'system.conf']
 
@@ -206,14 +206,15 @@ def open_dir(name, dir_fd=None):
         raise StageError(f'{name}: not a plain directory ({e.strerror})') from None
 
 
-def stage_tree(src_fd, dest, rel='', on_dir=None):
+def stage_tree(src_fd, dest, domain, rel='', on_dir=None):
     """Copy the release zip's file set from the directory open as `src_fd` into the new dir `dest`.
 
     The walk never resolves a pathname: each child directory is opened relative to its parent's fd with
     O_DIRECTORY|O_NOFOLLOW and each file is read relative to its directory's fd, so a directory swapped for a
     symlink mid-walk is refused instead of followed. Symlinks and non-regular files are refused too.
-    Returns [(rel path of a vitals.po, its bytes)] for msgfmt. `on_dir(name)` is a self-test hook run between
-    checking a directory entry and opening it."""
+    Returns [(rel path of a <domain>.po, its bytes)] for msgfmt. Under locale/ no .po, .pot or .mo is copied: the
+    caller compiles every <domain>.mo from its .po, as the release workflow does, so a committed .mo is never what
+    runs. `on_dir(name)` is a self-test hook run between checking a directory entry and opening it."""
     os.mkdir(dest, 0o755)
     pos = []
     for name in sorted(os.listdir(src_fd)):
@@ -224,8 +225,8 @@ def stage_tree(src_fd, dest, rel='', on_dir=None):
         st = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
         if stat.S_ISLNK(st.st_mode):
             raise StageError(f'refusing symlink in the staged source tree: {relpath}')
-        if top == 'locale' and (name.endswith('.po') or name == 'vitals.pot'):
-            if name == 'vitals.po' and stat.S_ISREG(st.st_mode):
+        if top == 'locale' and (name.endswith('.po') or name.endswith('.pot') or name.endswith('.mo')):
+            if name == f'{domain}.po' and stat.S_ISREG(st.st_mode):
                 pos.append((relpath, read_regular(name, dir_fd=src_fd)))
             continue
         if relpath == os.path.join('schemas', 'gschemas.compiled'):
@@ -235,7 +236,7 @@ def stage_tree(src_fd, dest, rel='', on_dir=None):
                 on_dir(relpath)
             child_fd = open_dir(name, dir_fd=src_fd)
             try:
-                pos += stage_tree(child_fd, os.path.join(dest, name), relpath, on_dir)
+                pos += stage_tree(child_fd, os.path.join(dest, name), domain, relpath, on_dir)
             finally:
                 os.close(child_fd)
         elif stat.S_ISREG(st.st_mode):
@@ -248,23 +249,26 @@ def stage_tree(src_fd, dest, rel='', on_dir=None):
     return pos
 
 
-def stage_extension(src_fd, ext_root, uuid):
-    """Stage the source dir open as src_fd as ext_root/<uuid> (uuid already a single component),
-    compile .mo and schemas there."""
+def stage_extension(src_fd, ext_root, uuid, domain):
+    """Stage the source dir open as src_fd as ext_root/<uuid> (uuid and gettext domain already single
+    components), compile each <domain>.mo from its .po and the schemas there. Returns the number of catalogs."""
     dest = os.path.join(ext_root, uuid)
     if os.path.dirname(dest) != ext_root:
         raise StageError(f'staging dir {dest} is not directly under {ext_root}')
-    pos = stage_tree(src_fd, dest)
+    pos = stage_tree(src_fd, dest, domain)
     for relpath, data in pos:
         mo_dir = os.path.join(dest, os.path.dirname(relpath))
         os.makedirs(mo_dir, exist_ok=True)
+        mo = os.path.join(mo_dir, f'{domain}.mo')
         # msgfmt reads the already-checked bytes from stdin, never the source path
-        subprocess.run(['msgfmt', '-o', os.path.join(mo_dir, 'vitals.mo'), '-'], input=data, check=True,
-                       capture_output=True, timeout=60)
+        subprocess.run(['msgfmt', '-o', mo, '-'], input=data, check=True, capture_output=True, timeout=60)
+        if not os.path.isfile(mo):
+            raise StageError(f'msgfmt wrote no {os.path.relpath(mo, dest)}')
     subprocess.run(['glib-compile-schemas', '--strict', os.path.join(dest, 'schemas')], check=True,
                    capture_output=True, text=True, timeout=60)
     if os.path.realpath(os.path.dirname(dest)) != os.path.realpath(ext_root):
         raise StageError(f'staging dir {dest} resolved outside {ext_root}')
+    return len(pos)
 
 
 def bus_config(kind, listen, servicedir):
@@ -398,6 +402,7 @@ def host_main(args):
             raise StageError(f'no metadata.json in {source}')
         meta = json.loads(raw_meta)
         uuid = checked_component(meta.get('uuid'), 'metadata uuid')
+        domain = checked_component(meta.get('gettext-domain'), 'metadata gettext-domain')
         ext_name, schema_id = meta.get('name'), meta.get('settings-schema')
         if not (isinstance(ext_name, str) and ext_name and isinstance(schema_id, str) and schema_id):
             raise StageError('metadata name / settings-schema missing or not strings')
@@ -406,7 +411,7 @@ def host_main(args):
         ext_root = os.path.join(child, 'data', 'gnome-shell', 'extensions')
         os.makedirs(ext_root)
         try:
-            stage_extension(src_fd, ext_root, uuid)
+            catalogs = stage_extension(src_fd, ext_root, uuid, domain)
         finally:
             os.close(src_fd)
         probe_dest = os.path.join(ext_root, PROBE_UUID)
@@ -431,7 +436,8 @@ def host_main(args):
         listing = sorted(os.listdir(child))
         if listing != sorted(WORK_LAYOUT):
             raise RuntimeError(f'work child layout {listing} != {sorted(WORK_LAYOUT)}')
-        rows.add('stage (zip file set, .mo, schemas --strict, probe)', True, f'uuid {uuid}, name {ext_name!r}')
+        rows.add('stage (zip file set, .mo, schemas --strict, probe)', True,
+                 f'uuid {uuid}, name {ext_name!r}, {catalogs} {domain}.mo compiled from .po')
     except Exception as e:  # noqa: BLE001
         rows.add('stage (zip file set, .mo, schemas --strict, probe)', False, f'{type(e).__name__}: {e}')
         return finish(rows, work, out_fd, keep=True, log=log)
@@ -778,7 +784,7 @@ def host_self_test():
                 failures.append(f'stage: uuid {value!r} accepted')
             except StageError:
                 pass
-        expect(checked_component('Vitals@CoreCoding.com', 'uuid') == 'Vitals@CoreCoding.com', 'stage: good uuid refused')
+        expect(checked_component('vitals-plus@tutunak.github.io', 'uuid') == 'vitals-plus@tutunak.github.io', 'stage: good uuid refused')
 
         src = os.path.join(tmp, 'src')
         os.makedirs(os.path.join(src, 'helpers'))
@@ -793,7 +799,7 @@ def host_self_test():
         def stage(dest, **kw):
             src_fd = open_dir(src)
             try:
-                return stage_tree(src_fd, os.path.join(tmp, dest), **kw)
+                return stage_tree(src_fd, os.path.join(tmp, dest), 'dom', **kw)
             finally:
                 os.close(src_fd)
 
@@ -833,7 +839,7 @@ def host_self_test():
         os.rename(src, os.path.join(tmp, 'src-moved'))
         os.symlink(outside, src)
         try:
-            stage_tree(src_fd, os.path.join(tmp, 'dest-pinned'))
+            stage_tree(src_fd, os.path.join(tmp, 'dest-pinned'), 'dom')
         finally:
             os.close(src_fd)
             os.unlink(src)
@@ -843,6 +849,45 @@ def host_self_test():
                'stage: replaced source root followed instead of the pinned one')
         stage('dest-ok')
         expect(os.path.isfile(os.path.join(tmp, 'dest-ok', 'extension.js')), 'stage: plain tree not staged')
+
+        # Catalogs: staging compiles <domain>.mo from <domain>.po itself; a committed .mo, other .po files and the
+        # .pot are not shipped.
+        cat_src = os.path.join(tmp, 'cat-src')
+        loc = os.path.join(cat_src, 'locale', 'de', 'LC_MESSAGES')
+        os.makedirs(loc)
+        os.mkdir(os.path.join(cat_src, 'schemas'))
+        files = {
+            'extension.js': '//',
+            'schemas/org.example.cat.gschema.xml': '<schemalist><schema id="org.example.cat" path="/org/example/cat/">'
+                                                   '<key name="k" type="b"><default>true</default></key></schema></schemalist>',
+            'locale/dom.pot': 'msgid ""\nmsgstr ""\n',
+            'locale/de/LC_MESSAGES/dom.po': 'msgid ""\nmsgstr "Content-Type: text/plain; charset=UTF-8\\n"\n\n'
+                                            'msgid "Average"\nmsgstr "Durchschnitt"\n',
+            'locale/de/LC_MESSAGES/other.po': 'msgid ""\nmsgstr ""\n',
+            'locale/de/LC_MESSAGES/dom.mo': 'stale committed catalog',
+        }
+        for name, body in files.items():
+            with open(os.path.join(cat_src, name), 'w') as f:
+                f.write(body)
+        cat_root = os.path.join(tmp, 'cat-ext')
+        os.mkdir(cat_root)
+        src_fd = open_dir(cat_src)
+        try:
+            n = stage_extension(src_fd, cat_root, 'cat@example', 'dom')
+        except Exception as e:  # noqa: BLE001
+            n = None
+            failures.append(f'stage catalogs: {type(e).__name__}: {e}')
+        finally:
+            os.close(src_fd)
+        staged = os.path.join(cat_root, 'cat@example', 'locale')
+        mo = os.path.join(staged, 'de', 'LC_MESSAGES', 'dom.mo')
+        with open(mo, 'rb') if os.path.isfile(mo) else open(os.devnull, 'rb') as f:
+            magic = f.read(4)
+        expect(n == 1 and magic in (b'\xde\x12\x04\x95', b'\x95\x04\x12\xde'),
+               f'stage catalogs: dom.mo not compiled from dom.po (catalogs {n}, first bytes {magic!r})')
+        expect(not any(os.path.exists(os.path.join(staged, p)) for p in ('dom.pot', 'de/LC_MESSAGES/dom.po',
+                                                                        'de/LC_MESSAGES/other.po')),
+               'stage catalogs: a .po or .pot was staged')
 
         failures += _teardown_self_test()
         failures += _work_dir_self_test(tmp, outside)

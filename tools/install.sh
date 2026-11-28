@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
-# Install this fork of Vitals in place of the original, or switch back.
-# See `tools/install.sh --help`. Background: tools/RENAMING.md.
+# Install Vitals Plus from this checkout in place of the original Vitals and of this tree's previous uuid,
+# or switch back. See `tools/install.sh --help`. Background: tools/RENAMING.md.
 set -euo pipefail
 
-# The extension this fork replaces. Never written to, uninstalled or deleted by this script.
+# The extension this one replaces. Never written to, uninstalled or deleted by this script.
 ORIGINAL_UUID='Vitals@CoreCoding.com'
+# The uuid this tree had before the rename to Vitals Plus, and the url its metadata.json carried then. A copy
+# under that uuid with both values is ours: it is deselected on install and restore, never written to or deleted.
+# A copy under that uuid with another url is someone else's extension: the script then refuses.
+PREVIOUS_UUID='vitals-fork@tutunak.github.io'
+PREVIOUS_URL='https://github.com/tutunak/Vitals'
+# Where the original and the previous uuid keep their settings. --migrate-settings reads it, never writes it.
+OLD_SCHEMA_ID='org.gnome.shell.extensions.vitals'
+OLD_SCHEMA_PATH='/org/gnome/shell/extensions/vitals/'
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 SCRIPT=$(basename "${BASH_SOURCE[0]}")
@@ -15,44 +23,66 @@ EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
 DRY_RUN=0
 PACK_ONLY=''
 RESTORE=0
+MIGRATE=0
 TMPD=''
 STAGE=''
 STAGE_ID=''   # device:inode of the staging dir this run created (a rename keeps it)
 
 usage() {
     cat <<EOF
-Usage: tools/$SCRIPT [--extensions-dir DIR] [--dry-run]
+Usage: tools/$SCRIPT [--migrate-settings] [--extensions-dir DIR] [--dry-run]
        tools/$SCRIPT --restore-original [--extensions-dir DIR] [--dry-run]
        tools/$SCRIPT --pack-only DIR
        tools/$SCRIPT --help
 
-Install this fork (uuid and url from ./metadata.json) and select it in place of the
-original Vitals ($ORIGINAL_UUID). The original stays installed, untouched, but is
-deselected, so you can switch back with --restore-original.
+Install Vitals Plus (uuid and url from ./metadata.json) and select it in place of the original
+Vitals ($ORIGINAL_UUID) and of this tree's previous uuid ($PREVIOUS_UUID).
+Both stay installed, untouched, but are deselected, so you can switch back with --restore-original.
+
+Upgrading from the previous uuid or from the original, keeping your settings:
+  tools/$SCRIPT --migrate-settings
 
 Install:
   1. Builds a zip from the working tree: the release workflow's file set (no README.md,
      AGENTS.md, howtouse.gif, tools/, *.po, *.pot), .mo files compiled from the .po files,
      and schemas/gschemas.compiled (the release workflow leaves that one out).
   2. Refuses, before changing anything, if the uuid is empty, not name@namespace, equals the
-     original's, or if the extensions dir (or a system extensions dir) already holds a
-     different extension under the fork's uuid (same uuid AND same url = this fork).
-     Also refuses if org.gnome.shell allow-extension-installation is off (the Shell then ignores
-     the user extensions dir, so the fork would never load).
+     original's or the previous one, or if the extensions dir (or a system extensions dir) already
+     holds a different extension under Vitals Plus's uuid (same uuid AND same url = this extension),
+     or a copy under the previous uuid whose metadata.json does not carry that uuid and
+     $PREVIOUS_URL. Also refuses if org.gnome.shell allow-extension-installation is off (the Shell
+     then ignores the user extensions dir, so Vitals Plus would never load), and if the keyfile
+     settings file does not parse (see Caveats).
   3. Unpacks into a staging dir inside the extensions dir, validates it, then publishes with
-     one rename: mv --exchange when an older copy of the fork exists, else a no-replace
+     one rename: mv --exchange when an older copy of Vitals Plus exists, else a no-replace
      rename (renameat2 RENAME_NOREPLACE), which fails if anything appeared at the target in
      the meantime. After an exchange the displaced copy is checked again (uuid and url) and
-     deleted only if it is this fork; otherwise it is exchanged back (or, if that fails, left
-     where it is and named) and nothing else changes. No 'gnome-extensions install --force':
+     deleted only if it is this extension; otherwise it is exchanged back (or, if that fails,
+     left where it is and named) and nothing else changes. No 'gnome-extensions install --force':
      it deletes the existing folder first.
-  4. Switches the selection in ONE gsettings transaction on org.gnome.shell: the fork is
-     added to enabled-extensions and removed from disabled-extensions, the original the
-     other way round. Other uuids keep their order. The result is read back and checked.
+  4. With --migrate-settings, copies your settings (below). Without it, says so in one line when
+     $OLD_SCHEMA_PATH holds values and the Vitals Plus path holds none.
+  5. Checks the copies under the previous uuid again, then switches the selection in ONE gsettings
+     transaction on org.gnome.shell: Vitals Plus is added to enabled-extensions and removed from
+     disabled-extensions, the original the other way round, and the previous uuid, if it is in
+     enabled-extensions, moves to disabled-extensions. Other uuids keep their order. The result is
+     read back, then checked again from a separate process (a read-back in the writing process can
+     come from its own cache even when the backend did not keep the write).
+
+--migrate-settings copies, through Gio.Settings (whatever settings backend is in effect), each key of
+the Vitals Plus schema that holds a value of your own at $OLD_SCHEMA_PATH (the original's
+and the previous uuid's path) to the Vitals Plus path, in one transaction. A key without a value of
+your own there keeps its default. It copies only when the Vitals Plus path holds no value of your own
+for any key; otherwise it skips with a message and the install goes on. It never writes the old path.
+Right before applying, it checks again from a separate process that the Vitals Plus path is still
+empty, and skips if a value appeared. After applying it checks the result from a separate process; a
+failed or unverified copy stops the script before the selection changes, so the old extension stays
+selected and both paths keep their values. Run again after a copy, it finds the Vitals Plus path
+holding values, copies nothing and goes on to the switch. With --dry-run it lists what it would copy.
 
 The switch is pending until a fresh Shell: the Shell discovers extensions installed to disk
 (as this script does) only at startup, and reloads code it already loaded only in a new
-process. The running Shell turns the original off at once; the fork appears after you log
+process. The running Shell turns the original off at once; Vitals Plus appears after you log
 out and back in (Wayland) or press Alt+F2, r (X11).
 
 A staging dir left behind by a killed run (.<uuid>.stage.*) is reported but never deleted
@@ -60,24 +90,40 @@ automatically; this script deletes only the staging dir it created itself.
 
 Options:
   --extensions-dir DIR   extensions dir to use (default: ~/.local/share/gnome-shell/extensions)
+  --migrate-settings     copy your settings from $OLD_SCHEMA_PATH (see above)
   --dry-run              print every command that changes something instead of running it
                          (the zip is still built, in a temp dir; settings are only read)
   --pack-only DIR        only build DIR/<uuid>.shell-extension.zip, change nothing else
   --restore-original     first check that the original is installed and loadable (the copy the
                          Shell would load: user dir first, a system dir only if there is no
                          user copy; metadata, extension.js, Shell version, settings schema),
-                         then select it and deselect the fork in one transaction. Deletes nothing.
-                         Every copy under the fork's uuid (user and system dirs) must be this fork.
+                         then select it and deselect Vitals Plus and (if selected) the previous
+                         uuid in one transaction, verified from a separate process. Deletes nothing
+                         and never migrates settings. Every copy under Vitals Plus's uuid and under
+                         the previous uuid (user and system dirs) must be ours (uuid and url).
                          The original's settings-schema must be a compiled schema with a fixed path
                          in its own schemas/ dir.
   -h, --help             this text
 
-Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/vitals-fork-install.lock).
+Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/vitals-plus-install.lock).
 
-Caveat: dconf has no compare-and-swap. The read-back checks what was committed, but it
-cannot detect an edit made by another app (e.g. Extensions) between the script's read of
-the two lists and its apply; the stale lists would overwrite that edit. Do not toggle other
-extensions while this script runs.
+Caveats:
+  - dconf has no compare-and-swap. The read-back checks what was committed, but it cannot detect
+    an edit made by another app (e.g. Extensions) between the script's read of the two lists and
+    its apply; the stale lists would overwrite that edit. Do not toggle other extensions while this
+    script runs.
+  - For the same reason --migrate-settings assumes nothing else writes Vitals Plus settings
+    meanwhile: close its preferences window first.
+  - With the keyfile settings backend (GSETTINGS_BACKEND=keyfile; the file is
+    \$XDG_CONFIG_HOME/glib-2.0/settings/keyfile), GLib rewrites the whole settings file on apply.
+    So from each writer's first read to its sync (the migration and the uuid selection alike)
+    nothing else may write that file, including the previous uuid's or the original's preferences.
+    Before each write the script loads the file with GLib.KeyFile and refuses, leaving it as it is,
+    if it cannot be read or does not parse in full (GLib would rewrite it from the part before the
+    first bad line and drop the rest).
+  - The script assumes no other tool changes installed extension folders during the run. It
+    checks the copies under the previous uuid again right before each selection change, but it
+    cannot lock them.
 
 Refuses to run as root, and refuses an extensions dir (or a resolved system extensions dir)
 whose path contains a newline. Needs: zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock.
@@ -199,17 +245,47 @@ canon() {
     printf '%s' "$p"
 }
 
-# --- settings helper (gjs): one delay()/apply() transaction on org.gnome.shell -----------------
+# --- settings helpers (gjs) ---------------------------------------------------------------------
+# keyfile.js, shared by the two writers below. GLib's keyfile backend rewrites its whole file from what it
+# parsed, so a file it parsed only in part loses everything after the first bad line on the next write.
+KEYFILE_JS=$(cat <<'JSEOF'
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+
+// null if writing is safe, else why not. Only the keyfile backend is checked; dconf keeps its own database.
+export function keyfileProblem() {
+    if (GObject.type_name_from_instance(Gio.SettingsBackend.get_default()) !== 'GKeyfileSettingsBackend')
+        return null;
+    // The file of GLib's default keyfile backend (gio/gkeyfilesettingsbackend.c).
+    const path = GLib.build_filenamev([GLib.get_user_config_dir(), 'glib-2.0', 'settings', 'keyfile']);
+    try {
+        new GLib.KeyFile().load_from_file(path, GLib.KeyFileFlags.NONE);
+    } catch (e) {
+        if (e.matches?.(GLib.FileError, GLib.FileError.NOENT))
+            return null;
+        return `${path} cannot be read or does not parse in full (${e.message}); GLib would rewrite it ` +
+            'from the part it parsed, so nothing is written. Fix or move that file first';
+    }
+    return null;
+}
+JSEOF
+)
+
+# switch.js: one delay()/apply() transaction on org.gnome.shell, and its check from a separate process.
 SWITCH_JS=$(cat <<'JSEOF'
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import {programArgs, exit} from 'system';
+import {keyfileProblem} from './keyfile.js';
 
-// args: MODE FORK_UUID ORIGINAL_UUID [plan]
-//   MODE check    : schema present, both keys writable
-//   MODE switch   : select the fork, deselect the original
-//   MODE restore  : select the original, deselect the fork
-//   4th arg 'plan': read and print, change nothing
-const [mode, forkUuid, origUuid, planOnly] = programArgs;
+// args: MODE TREE_UUID ORIGINAL_UUID PREVIOUS_UUID WANT_FILE [plan]
+//   MODE check    : schema present, both keys writable, the keyfile settings file (if used) parses
+//   MODE switch   : select the tree's uuid, deselect the original and (if selected) the previous uuid
+//   MODE restore  : select the original, deselect the tree's uuid and (if selected) the previous uuid
+//   MODE verify   : in a separate process after switch/restore: both lists equal the ones in WANT_FILE
+//   6th arg 'plan': read and print, change nothing
+const [mode, treeUuid, origUuid, prevUuid, wantFile, planOnly] = programArgs;
 const SCHEMA = 'org.gnome.shell';
 const ENABLED = 'enabled-extensions';
 const DISABLED = 'disabled-extensions';
@@ -219,7 +295,7 @@ function fail(msg) {
     exit(1);
 }
 
-const sameLists = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const sameLists = (a, b) => Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]);
 const fmt = l => `[${l.map(u => `'${u}'`).join(', ')}]`;
 const without = (list, id) => list.filter(u => u !== id);
 const firstOnly = (list, id) => {
@@ -237,21 +313,42 @@ const source = Gio.SettingsSchemaSource.get_default();
 if (!source || !source.lookup(SCHEMA, true))
     fail(`schema ${SCHEMA} is not installed`);
 
-if (!['check', 'switch', 'restore'].includes(mode))
+if (!['check', 'switch', 'restore', 'verify'].includes(mode))
     fail(`bad mode ${mode}`);
 
 const settings = new Gio.Settings({schema_id: SCHEMA});
+
+if (mode === 'verify') {
+    // A fresh process reads what the backend kept; the writer's own read-back can come from its cache.
+    let want;
+    try {
+        want = JSON.parse(new TextDecoder().decode(GLib.file_get_contents(wantFile)[1]));
+    } catch (e) {
+        fail(`cannot read the intended lists from ${wantFile}: ${e.message ?? e}`);
+    }
+    const gotEnabled = settings.get_strv(ENABLED);
+    const gotDisabled = settings.get_strv(DISABLED);
+    if (!sameLists(gotEnabled, want.enabled) || !sameLists(gotDisabled, want.disabled))
+        fail(`a separate process reads other lists than were applied (the settings backend did not keep the write?):\n  ${ENABLED}: ${fmt(gotEnabled)}\n  ${DISABLED}: ${fmt(gotDisabled)}`);
+    print('verified from a separate process');
+    exit(0);
+}
+
 for (const key of [ENABLED, DISABLED]) {
     if (!settings.is_writable(key))
         fail(`${SCHEMA} ${key} is not writable (locked by an administrator?)`);
 }
-if (mode === 'check')
+if (mode === 'check') {
+    const problem = keyfileProblem();
+    if (problem)
+        fail(problem);
     exit(0);
+}
 
 if (settings.get_boolean('disable-user-extensions'))
     print('note: disable-user-extensions is on, so no user extension loads until it is turned off');
 
-const [on, off] = mode === 'switch' ? [forkUuid, origUuid] : [origUuid, forkUuid];
+const [on, off] = mode === 'switch' ? [treeUuid, origUuid] : [origUuid, treeUuid];
 
 if (planOnly !== 'plan')
     settings.delay();
@@ -260,17 +357,28 @@ try {
     // Read immediately before setting.
     const enabled = settings.get_strv(ENABLED);
     const disabled = settings.get_strv(DISABLED);
-    const wantEnabled = ensure(without(enabled, off), on);
-    const wantDisabled = ensure(without(disabled, on), off);
+    let wantEnabled = ensure(without(enabled, off), on);
+    let wantDisabled = ensure(without(disabled, on), off);
+    // The previous uuid is deselected only if it is selected: moved to disabled, as `gnome-extensions disable` does.
+    if (prevUuid && enabled.includes(prevUuid)) {
+        wantEnabled = without(wantEnabled, prevUuid);
+        wantDisabled = ensure(wantDisabled, prevUuid);
+    }
 
     print(`${ENABLED}: ${fmt(enabled)} -> ${fmt(wantEnabled)}`);
     print(`${DISABLED}: ${fmt(disabled)} -> ${fmt(wantDisabled)}`);
     if (planOnly === 'plan')
         exit(0);
 
+    GLib.file_set_contents(wantFile, JSON.stringify({enabled: wantEnabled, disabled: wantDisabled}));
     if (!settings.set_strv(ENABLED, wantEnabled) || !settings.set_strv(DISABLED, wantDisabled)) {
         settings.revert();
         fail(`could not set ${ENABLED}/${DISABLED}; nothing was applied`);
+    }
+    const problem = keyfileProblem();
+    if (problem) {
+        settings.revert();
+        fail(problem);
     }
     settings.apply();
     Gio.Settings.sync();
@@ -296,11 +404,171 @@ try {
 JSEOF
 )
 
-# gsettings_switch MODE [plan]
+# migrate.js: copies the user's values from the old settings path to the tree's, never writing the old one.
+# The old path is read through OLD_DIR, a compiled copy of the tree's schema with the old id and path, so
+# exactly the tree's keys, with the tree's types and ranges, are read (GSettings treats a stored value of
+# another type as unset).
+MIGRATE_JS=$(cat <<'JSEOF'
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import {programArgs, exit} from 'system';
+import {keyfileProblem} from './keyfile.js';
+
+// args: MODE NEW_DIR NEW_ID OLD_DIR OLD_ID
+//   scan   : print 'new N' (keys with a user value at the new path), then 'old KEY VALUE' per user value at
+//            the old path; reads only
+//   empty  : exit 0 if the new path holds no user value, 3 if it does (the last-moment guard, its own process)
+//   copy   : copy into the empty new path in one delay()/apply(); exit 0 copied, 3 skipped (the new path holds
+//            values), 4 nothing to copy, 1 failed (nothing applied)
+//   verify : in a separate process after copy: each key holds at the new path exactly its old user value
+const [mode, newDir, newId, oldDir, oldId] = programArgs;
+const SKIPPED = 3;
+const NOTHING = 4;
+
+function fail(msg) {
+    printerr(`error: ${msg}`);
+    exit(1);
+}
+
+function open(dir, id) {
+    let schema = null;
+    try {
+        schema = Gio.SettingsSchemaSource.new_from_directory(dir, null, false).lookup(id, false);
+    } catch (e) {
+        fail(`${dir}: ${e.message ?? e}`);
+    }
+    if (!schema || schema.get_path() === null)
+        fail(`schema ${id} with a fixed path is not in the compiled schemas of ${dir}`);
+    return {schema, path: schema.get_path(), settings: new Gio.Settings({settings_schema: schema})};
+}
+
+if (!['scan', 'empty', 'copy', 'verify'].includes(mode))
+    fail(`bad mode ${mode}`);
+
+const dst = open(newDir, newId);
+const keys = dst.schema.list_keys().sort();
+const userKeys = s => keys.filter(k => s.get_user_value(k) !== null);
+const show = v => (v === null ? 'unset' : v.print(true));
+
+if (mode === 'empty')
+    exit(userKeys(dst.settings).length ? SKIPPED : 0);
+
+const src = open(oldDir, oldId);
+if (src.path === dst.path)
+    fail(`the old and the new schema share the path ${dst.path}; nothing to migrate`);
+const values = keys.map(k => [k, src.settings.get_user_value(k)]).filter(([, v]) => v !== null);
+
+if (mode === 'scan') {
+    print(`new ${userKeys(dst.settings).length}`);
+    for (const [k, v] of values)
+        print(`old ${k} ${show(v)}`);
+    exit(0);
+}
+
+if (mode === 'verify') {
+    const bad = keys.filter(k => {
+        const o = src.settings.get_user_value(k), n = dst.settings.get_user_value(k);
+        return o === null ? n !== null : n === null || !n.equal(o);
+    });
+    if (bad.length) {
+        fail(`a separate process reads at ${dst.path} other values than at ${src.path} (the settings backend did not keep the copy?):\n` +
+            bad.map(k => `  ${k}: old ${show(src.settings.get_user_value(k))}, new ${show(dst.settings.get_user_value(k))}`).join('\n'));
+    }
+    print(`verified from a separate process: ${values.length} value(s) at ${dst.path}`);
+    exit(0);
+}
+
+// copy
+const present = userKeys(dst.settings);
+if (present.length) {
+    print(`skip: ${dst.path} already holds values of your own (${present.join(', ')}); nothing copied from ${src.path}`);
+    exit(SKIPPED);
+}
+if (!values.length) {
+    print(`nothing to migrate: ${src.path} holds no value of your own for a key of ${newId}`);
+    exit(NOTHING);
+}
+for (const [k] of values) {
+    if (!dst.settings.is_writable(k))
+        fail(`${newId} ${k} is not writable (locked by an administrator?); nothing copied`);
+}
+
+dst.settings.delay();
+try {
+    for (const [k, v] of values) {
+        if (!dst.settings.set_value(k, v)) {
+            dst.settings.revert();
+            fail(`could not set ${k}; nothing was applied`);
+        }
+    }
+    // Last-moment guard, in its own process: a fresh Gio.Settings here could still serve this process's
+    // cached view and miss a value another process wrote since the check above.
+    const helper = GLib.filename_from_uri(import.meta.url)[0];
+    const guard = Gio.Subprocess.new(['gjs', '-m', helper, 'empty', newDir, newId, oldDir, oldId], Gio.SubprocessFlags.NONE);
+    guard.wait(null);
+    const rc = guard.get_if_exited() ? guard.get_exit_status() : -1;
+    if (rc === SKIPPED) {
+        dst.settings.revert();
+        print(`skip: a value appeared at ${dst.path} since the first check; nothing copied from ${src.path}`);
+        exit(SKIPPED);
+    }
+    if (rc !== 0) {
+        dst.settings.revert();
+        fail(`the last emptiness check of ${dst.path} failed (exit ${rc}); nothing was applied`);
+    }
+    const problem = keyfileProblem();
+    if (problem) {
+        dst.settings.revert();
+        fail(problem);
+    }
+    dst.settings.apply();
+    Gio.Settings.sync();
+} catch (e) {
+    try {
+        dst.settings.revert();
+    } catch {
+        // revert after a failed apply has nothing left to revert
+    }
+    fail(`${e.message ?? e}`);
+}
+for (const [k, v] of values)
+    print(`copied ${k} = ${show(v)}`);
+JSEOF
+)
+
+# Rewrites the tree's schema XML for migrate.js: only the tree's schema, with the old id and path.
+OLDSCHEMA_PY=$(cat <<'PYEOF'
+import sys
+import xml.etree.ElementTree as ET
+src, new_id, old_id, old_path, out = sys.argv[1:6]
+tree = ET.parse(src)
+root = tree.getroot()
+schemas = [s for s in root.findall('schema') if s.get('id') == new_id]
+if len(schemas) != 1 or not schemas[0].get('path'):
+    sys.exit('%s: expected one schema %s with a fixed path' % (src, new_id))
+for s in root.findall('schema'):
+    if s is not schemas[0]:
+        root.remove(s)
+schemas[0].set('id', old_id)
+schemas[0].set('path', old_path)
+tree.write(out, encoding='utf-8', xml_declaration=True)
+PYEOF
+)
+
+write_helpers() {
+    printf '%s\n' "$KEYFILE_JS" >"$TMPD/keyfile.js"
+    printf '%s\n' "$SWITCH_JS" >"$TMPD/switch.js"
+    printf '%s\n' "$MIGRATE_JS" >"$TMPD/migrate.js"
+}
+
+# gsettings_switch MODE [plan]: MODE check, switch, restore or verify (see switch.js)
 gsettings_switch() {
-    local helper="$TMPD/switch.js"
-    printf '%s\n' "$SWITCH_JS" >"$helper"
-    gjs -m "$helper" "$1" "$UUID" "$ORIGINAL_UUID" "${2:-}"
+    gjs -m "$TMPD/switch.js" "$1" "$UUID" "$ORIGINAL_UUID" "$PREVIOUS_UUID" "$TMPD/want-lists.json" "${2:-}"
+}
+
+# migrate_helper MODE: scan, copy or verify (see migrate.js)
+migrate_helper() {
+    gjs -m "$TMPD/migrate.js" "$1" "$TMPD/src/schemas" "$SCHEMA_ID" "$TMPD/oldschema" "$OLD_SCHEMA_ID"
 }
 
 # Opens a schema the way the Shell does for an extension (js/extensions/sharedInternals.js): from the
@@ -341,6 +609,7 @@ while (($#)); do
         -h|--help) usage; exit 0 ;;
         --dry-run) DRY_RUN=1 ;;
         --restore-original) RESTORE=1 ;;
+        --migrate-settings) MIGRATE=1 ;;
         --extensions-dir|--pack-only)
             # The value must be present and must not be another option (use ./-dir for such a name).
             (($# >= 2)) && [[ -n $2 && $2 != -* ]] || die "$1 needs a directory argument, not '${2-}'"
@@ -358,7 +627,9 @@ done
 if [[ -n $PACK_ONLY ]]; then
     ((RESTORE == 0)) || die '--pack-only and --restore-original cannot be combined'
     ((DRY_RUN == 0)) || die '--pack-only and --dry-run cannot be combined'
+    ((MIGRATE == 0)) || die '--pack-only and --migrate-settings cannot be combined'
 fi
+((RESTORE == 0 || MIGRATE == 0)) || die '--restore-original never migrates settings; drop --migrate-settings'
 
 ((EUID != 0)) || die 'refusing to run as root: this installs into your own session'
 
@@ -370,9 +641,10 @@ done
 # Resolved later, under the lock (resolve_ext_dirs); a newline is refused up front, before the build.
 EXT_DIR_RAW=$EXT_DIR
 [[ $EXT_DIR_RAW != *$'\n'* ]] || die 'the extensions dir path contains a newline; refusing'
-TMPD=$(mktemp -d "${TMPDIR:-/tmp}/vitals-fork-install.XXXXXX")
+TMPD=$(mktemp -d "${TMPDIR:-/tmp}/vitals-plus-install.XXXXXX")
+write_helpers
 
-# --- identity of this fork, from ./metadata.json ------------------------------------------------
+# --- identity of this extension, from ./metadata.json -------------------------------------------
 META="$ROOT/metadata.json"
 [[ -f $META ]] || die "no metadata.json in $ROOT"
 UUID=$(pyjson get "$META" uuid) || die "cannot read uuid from $META"
@@ -385,6 +657,8 @@ SCHEMA_ID=$(pyjson get "$META" settings-schema) || die "cannot read settings-sch
     || die "uuid '$UUID' in $META is not of the form name@namespace"
 [[ ${UUID,,} != "${ORIGINAL_UUID,,}" ]] \
     || die "uuid in $META is the original's ($ORIGINAL_UUID); this script never touches the original"
+[[ ${UUID,,} != "${PREVIOUS_UUID,,}" ]] \
+    || die "uuid in $META is the previous one ($PREVIOUS_UUID), which this script deselects; refusing"
 [[ -n $URL ]] || die "url in $META is empty"
 [[ -n $DOMAIN ]] || die "gettext-domain in $META is empty"
 [[ -n $SCHEMA_ID ]] || die "settings-schema in $META is missing, empty or not a string"
@@ -441,6 +715,46 @@ pyjson_stdin() {
     pyjson get "$f" uuid
 }
 
+# --- settings migration -------------------------------------------------------------------------
+# TMPD/oldschema: the tree's schema (from the bundle built above) with the old id and path, compiled. migrate.js
+# reads the old path through it and never writes through it.
+prepare_old_schema() {
+    local xml="$TMPD/src/schemas/$SCHEMA_ID.gschema.xml" dir="$TMPD/oldschema"
+    [[ -f $xml ]] || die "no schemas/$SCHEMA_ID.gschema.xml in the working tree to read $OLD_SCHEMA_PATH with"
+    mkdir "$dir"
+    python3 -I -c "$OLDSCHEMA_PY" "$xml" "$SCHEMA_ID" "$OLD_SCHEMA_ID" "$OLD_SCHEMA_PATH" "$dir/$OLD_SCHEMA_ID.gschema.xml" \
+        || die "cannot derive the old schema from $SCHEMA_ID"
+    glib-compile-schemas --strict "$dir" || die 'glib-compile-schemas failed on the derived old schema'
+}
+
+# Without --migrate-settings: one line when the old path holds values and the new path none. Never fails.
+migration_hint() {
+    local out
+    if ! out=$(migrate_helper scan 2>&1); then
+        info "note: could not look for settings to migrate: $out"
+        return 0
+    fi
+    if [[ $(sed -n 's/^new //p' <<<"$out") == 0 ]] && grep -q '^old ' <<<"$out"; then
+        info "note: $OLD_SCHEMA_PATH holds settings of yours and the new path holds none; to copy them, run tools/$SCRIPT --migrate-settings now, before you log out"
+    fi
+}
+
+# With --migrate-settings and --dry-run: what the copy would do. Reads only.
+migration_plan() {
+    local out line
+    out=$(migrate_helper scan) || die 'cannot read the settings to migrate'
+    if [[ $(sed -n 's/^new //p' <<<"$out") != 0 ]]; then
+        info "+ settings: skip, the new path for $SCHEMA_ID already holds values of yours; nothing would be copied"
+    elif ! grep -q '^old ' <<<"$out"; then
+        info "+ settings: nothing to migrate, $OLD_SCHEMA_PATH holds no value of yours for a key of $SCHEMA_ID"
+    else
+        info "+ settings: one transaction would copy from $OLD_SCHEMA_PATH (then verified from a separate process):"
+        while IFS= read -r line; do
+            [[ $line == 'old '* ]] && info "    ${line#old }"
+        done <<<"$out"
+    fi
+}
+
 # --- helpers on installed copies ----------------------------------------------------------------
 # Resolves the user extensions dir (EXT_DIR) and the system ones (SYS_EXT_DIRS). Called under the lock, right
 # before the checks that use them, so a symlink retargeted while the lock was awaited is seen.
@@ -468,6 +782,7 @@ load_system_ext_dirs() {
 }
 
 is_this_fork() { [[ -f $1/metadata.json ]] && pyjson same "$1/metadata.json" "$UUID" "$URL" 2>/dev/null; }
+is_previous() { [[ -f $1/metadata.json ]] && pyjson same "$1/metadata.json" "$PREVIOUS_UUID" "$PREVIOUS_URL" 2>/dev/null; }
 
 # The Shell ignores the whole user extensions dir when org.gnome.shell allow-extension-installation is false
 # (js/ui/extensionSystem.js _loadExtensions: collectFromDatadirs('extensions', includeUserDir)).
@@ -479,16 +794,29 @@ read_policy() {
     if [[ $v == false ]]; then USER_DIR_ACTIVE=0; fi
 }
 
-# Every copy under the fork's uuid must be this fork. The user copy counts even when the policy makes the
-# Shell ignore the user dir: a copy loaded earlier in this session keeps running until the next login.
+# Every copy under Vitals Plus's uuid must be this extension. The user copy counts even when the policy makes
+# the Shell ignore the user dir: a copy loaded earlier in this session keeps running until the next login.
 check_fork_owned_everywhere() {
     local d
     if [[ -e $EXT_DIR/$UUID ]]; then
-        is_this_fork "$EXT_DIR/$UUID" || die "$EXT_DIR/$UUID is not this fork (uuid and url differ); not touching the selection"
+        is_this_fork "$EXT_DIR/$UUID" || die "$EXT_DIR/$UUID is not this extension (uuid and url differ); not touching the selection"
     fi
     for d in "${SYS_EXT_DIRS[@]}"; do
         if [[ -e $d/$UUID ]]; then
-            is_this_fork "$d/$UUID" || die "$d/$UUID is not this fork (uuid and url differ); not touching the selection"
+            is_this_fork "$d/$UUID" || die "$d/$UUID is not this extension (uuid and url differ); not touching the selection"
+        fi
+    done
+}
+
+# check_previous_owned_everywhere WHAT: every copy under the previous uuid (user and system dirs) carries the
+# previous uuid and url. Otherwise it is someone else's extension: stop, saying WHAT was already done. The
+# folders are only read.
+check_previous_owned_everywhere() {
+    local done=$1 d
+    for d in "$EXT_DIR" "${SYS_EXT_DIRS[@]}"; do
+        if [[ -e $d/$PREVIOUS_UUID || -L $d/$PREVIOUS_UUID ]]; then
+            is_previous "$d/$PREVIOUS_UUID" \
+                || die "$d/$PREVIOUS_UUID is not the previous uuid of this extension (its metadata.json does not carry $PREVIOUS_UUID and $PREVIOUS_URL); lists unchanged; $done"
         fi
     done
 }
@@ -506,8 +834,8 @@ find_loaded_copy() {
 take_lock() {
     local dir=${XDG_RUNTIME_DIR:-}
     [[ -n $dir && -d $dir ]] || die 'XDG_RUNTIME_DIR is not set; no place for the lock file'
-    exec 9>"$dir/vitals-fork-install.lock"
-    flock -w 30 9 || die "another $SCRIPT run holds $dir/vitals-fork-install.lock"
+    exec 9>"$dir/vitals-plus-install.lock"
+    flock -w 30 9 || die "another $SCRIPT run holds $dir/vitals-plus-install.lock"
 }
 
 validate_bundle_dir() {
@@ -526,8 +854,8 @@ hint() {
     if [[ $1 == switch ]]; then
         cat <<EOF
 
-Pending: the fork runs only in a fresh Shell (the Shell finds extensions installed to disk at startup).
-The running Shell switches the original off at once, so the top bar shows no Vitals until then.
+Pending: Vitals Plus runs only in a fresh Shell (the Shell finds extensions installed to disk at startup).
+The running Shell switches the original and the previous uuid off at once, so the top bar shows no Vitals until then.
   Wayland: log out and back in.
   X11:     press Alt+F2, type r, Enter.
 Go back with: tools/$SCRIPT --restore-original
@@ -535,7 +863,7 @@ EOF
     else
         cat <<EOF
 
-Pending: if the fork was already loaded, the original runs only in a fresh Shell.
+Pending: if Vitals Plus was already loaded, the original runs only in a fresh Shell.
   Wayland: log out and back in.
   X11:     press Alt+F2, type r, Enter.
 EOF
@@ -562,8 +890,9 @@ if ((RESTORE)); then
     resolve_ext_dirs   # under the lock, right before the checks that use them
     ((USER_DIR_ACTIVE)) || info 'note: allow-extension-installation is off; the Shell ignores the user extensions dir'
 
-    # 1. the fork's uuid: deselecting it affects every location, so every copy must be this fork
+    # 1. the uuids to deselect: deselecting affects every location, so every copy must be ours
     check_fork_owned_everywhere
+    check_previous_owned_everywhere 'nothing changed'
 
     # 2. the original must be installed and loadable, as the Shell would load it
     orig=$(find_loaded_copy "$ORIGINAL_UUID") || die "the original ($ORIGINAL_UUID) is not installed; lists unchanged"
@@ -582,25 +911,29 @@ if ((RESTORE)); then
 
     gsettings_switch check
     if ((DRY_RUN)); then
-        info '+ gsettings transaction on org.gnome.shell (delay/apply, read back):'
+        info '+ gsettings transaction on org.gnome.shell (delay/apply, read back, verified from a separate process):'
         gsettings_switch restore plan
     else
-        gsettings_switch restore
+        check_fork_owned_everywhere
+        check_previous_owned_everywhere 'nothing changed'   # again, right before the transaction
+        gsettings_switch restore || die 'the selection change failed; nothing else changed'
+        gsettings_switch verify || die 'the selection change could not be verified from a separate process; nothing else changed'
+        hint restore
     fi
-    ((DRY_RUN)) || hint restore
     exit 0
 fi
 
 # --- install ------------------------------------------------------------------------------------
 build_zip "$TMPD/bundle.zip"
 info "built $UUID bundle ($(unzip -Z1 "$TMPD/bundle.zip" | wc -l) entries)"
+prepare_old_schema
 
 ((DRY_RUN)) || take_lock
 read_policy
 resolve_ext_dirs   # under the lock, right before the checks that use them
-((USER_DIR_ACTIVE)) || die 'org.gnome.shell allow-extension-installation is off: the Shell ignores the user extensions dir, so an installed fork would never load; nothing changed'
+((USER_DIR_ACTIVE)) || die 'org.gnome.shell allow-extension-installation is off: the Shell ignores the user extensions dir, so an installed copy would never load; nothing changed'
 
-# Ownership of every copy we would replace or shadow.
+# Ownership of every copy we would replace, shadow or deselect.
 TARGET="$EXT_DIR/$UUID"
 if [[ -L $TARGET ]]; then
     die "$TARGET is a symlink; remove it yourself first"
@@ -608,16 +941,17 @@ fi
 TARGET_EXISTS=0
 if [[ -e $TARGET ]]; then
     [[ -d $TARGET ]] || die "$TARGET exists and is not a directory"
-    is_this_fork "$TARGET" || die "$TARGET exists but is not this fork (uuid and url differ); not touching it"
+    is_this_fork "$TARGET" || die "$TARGET exists but is not this extension (uuid and url differ); not touching it"
     TARGET_EXISTS=1
 fi
 for d in "${SYS_EXT_DIRS[@]}"; do
     if [[ -e $d/$UUID ]]; then
-        is_this_fork "$d/$UUID" || die "$d/$UUID would be shadowed but is not this fork; not touching anything"
+        is_this_fork "$d/$UUID" || die "$d/$UUID would be shadowed but is not this extension; not touching anything"
     fi
 done
+check_previous_owned_everywhere 'nothing changed'
 
-gsettings_switch check   # keys writable? (reads only)
+gsettings_switch check   # keys writable, keyfile parses? (reads only)
 
 if ((TARGET_EXISTS)); then
     mv_help=$(mv --help 2>&1) || true
@@ -638,12 +972,13 @@ if ((DRY_RUN)); then
     run glib-compile-schemas --strict "$STAGE_DISPLAY/schemas"
     if ((TARGET_EXISTS)); then
         run mv -T --exchange -- "$STAGE_DISPLAY" "$TARGET"
-        info "# then, only if $STAGE_DISPLAY (the displaced copy) is this fork (uuid + url); else exchange back and stop:"
+        info "# then, only if $STAGE_DISPLAY (the displaced copy) is this extension (uuid + url); else exchange back and stop:"
         run rm -rf -- "$STAGE_DISPLAY"
     else
         run rename_noreplace "$STAGE_DISPLAY" "$TARGET"
     fi
-    info '+ gsettings transaction on org.gnome.shell (delay/apply, read back):'
+    if ((MIGRATE)); then migration_plan; else migration_hint; fi
+    info '+ gsettings transaction on org.gnome.shell (delay/apply, read back, verified from a separate process):'
     gsettings_switch switch plan
     info '(dry run: nothing was changed)'
     exit 0
@@ -673,14 +1008,14 @@ if ((TARGET_EXISTS)); then
         is_staged_copy "$STAGE" && die "could not exchange $STAGE and $TARGET; previous copy untouched"
         die "mv --exchange failed, and $STAGE no longer holds the staged copy (it may hold what was at $TARGET): kept for you to check; settings unchanged"
     fi
-    # STAGE now holds the displaced copy. Delete it only if it still is this fork.
+    # STAGE now holds the displaced copy. Delete it only if it still is this extension.
     if [[ -L $STAGE || ! -d $STAGE ]] || ! is_this_fork "$STAGE"; then
         if mv -T --exchange -- "$STAGE" "$TARGET"; then
             is_staged_copy "$STAGE" \
-                && die "$TARGET was replaced by something that is not this fork while installing; put it back, nothing else changed"
-            die "$TARGET was replaced by something that is not this fork while installing; that copy is back at $TARGET, but $STAGE now holds another copy that appeared at $TARGET meanwhile: kept for you to check; settings unchanged"
+                && die "$TARGET was replaced by something that is not this extension while installing; put it back, nothing else changed"
+            die "$TARGET was replaced by something that is not this extension while installing; that copy is back at $TARGET, but $STAGE now holds another copy that appeared at $TARGET meanwhile: kept for you to check; settings unchanged"
         fi
-        die "$TARGET was replaced by something that is not this fork while installing, and exchanging it back failed: it is now at $STAGE; it is kept there, $TARGET holds the new fork copy; settings unchanged"
+        die "$TARGET was replaced by something that is not this extension while installing, and exchanging it back failed: it is now at $STAGE; it is kept there, $TARGET holds the new copy; settings unchanged"
     fi
     rm -rf -- "$STAGE"
 else
@@ -689,6 +1024,25 @@ else
 fi
 STAGE=''
 info "installed $TARGET"
+DONE="already done: bundle published at $TARGET"
 
-gsettings_switch switch
+# Settings, then the selection: a failed or unverified copy stops here, with the old extension still selected.
+if ((MIGRATE)); then
+    rc=0
+    migrate_helper copy || rc=$?
+    case $rc in
+        0)
+            migrate_helper verify \
+                || die "the settings copy could not be verified from a separate process; selection unchanged; $DONE"
+            DONE+="; settings copied from $OLD_SCHEMA_PATH" ;;
+        3|4) ;;   # skipped (the new path holds values) or nothing to copy; migrate.js said which
+        *) die "the settings migration failed (see above); selection unchanged; $DONE" ;;
+    esac
+else
+    migration_hint
+fi
+
+check_previous_owned_everywhere "$DONE"   # again, right before the transaction
+gsettings_switch switch || die "the selection change failed; $DONE"
+gsettings_switch verify || die "the selection change could not be verified from a separate process; $DONE"
 hint switch

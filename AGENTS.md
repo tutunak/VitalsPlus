@@ -1,16 +1,16 @@
-# Vitals — agent notes
+# Vitals Plus — agent notes
 
-This repo is a fork. Install and switch back with `tools/install.sh`; the checklist for renaming it and publishing on EGO is `tools/RENAMING.md`.
+This repo is Vitals Plus, a fork of corecoding/Vitals. Install and switch back with `tools/install.sh` (`--migrate-settings` copies the settings of the original or the previous uuid `vitals-fork@tutunak.github.io`); what the rename did and what is still open before an EGO submission is in `tools/RENAMING.md`.
 
-GNOME Shell extension (`vitals-fork@tutunak.github.io`) that polls hardware sensors asynchronously and shows them in the top bar. Runtime is GJS ES modules (Shell 45–50). Official getting-started and practices: [Creating an extension](https://gjs.guide/extensions/development/creating.html), [Anatomy](https://gjs.guide/extensions/overview/anatomy.html), [Imports](https://gjs.guide/extensions/overview/imports-and-modules.html), [Debugging](https://gjs.guide/extensions/development/debugging.html), [Best practices](https://gjs.guide/extensions/review-guidelines/best-practices.html).
+GNOME Shell extension (`vitals-plus@tutunak.github.io`) that polls hardware sensors asynchronously and shows them in the top bar. Runtime is GJS ES modules (Shell 45–50). Official getting-started and practices: [Creating an extension](https://gjs.guide/extensions/development/creating.html), [Anatomy](https://gjs.guide/extensions/overview/anatomy.html), [Imports](https://gjs.guide/extensions/overview/imports-and-modules.html), [Debugging](https://gjs.guide/extensions/development/debugging.html), [Best practices](https://gjs.guide/extensions/review-guidelines/best-practices.html).
 
 ## Layout
 
-The install directory **must match** `metadata.json` `uuid`. User install: `~/.local/share/gnome-shell/extensions/vitals-fork@tutunak.github.io/`.
+The install directory **must match** `metadata.json` `uuid`. User install: `~/.local/share/gnome-shell/extensions/vitals-plus@tutunak.github.io/`.
 
 Required: `metadata.json`, `extension.js`. This repo also uses `prefs.js`, `stylesheet.css`, `schemas/`, `locale/`, helpers, and icons.
 
-Required metadata: `uuid`, `name`, `description`, `shell-version`, `url`. This project also sets `settings-schema`, `gettext-domain`, `version`, and `donations`. Do not invent a `version` bump for EGO; that site owns submission versioning.
+Required metadata: `uuid`, `name`, `description`, `shell-version`, `url`. This project also sets `settings-schema` (`org.gnome.shell.extensions.vitals-plus`), `gettext-domain` and `version`. Do not invent a `version` bump for EGO; that site owns submission versioning.
 
 ## ES modules (GNOME 45+)
 
@@ -48,7 +48,7 @@ Settings: schema id lives in metadata; entry points use `this.getSettings()` wit
 
 GJS caches loaded modules. **Code changes require a new gnome-shell process**, not just disable/enable.
 
-- Wayland: `dbus-run-session gnome-shell --devkit --wayland` (GNOME 49+; needs `mutter-devkit`). GNOME 48 and earlier: `--nested --wayland`. Then `gnome-extensions enable vitals-fork@tutunak.github.io` inside that session.
+- Wayland: `dbus-run-session gnome-shell --devkit --wayland` (GNOME 49+; needs `mutter-devkit`). GNOME 48 and earlier: `--nested --wayland`. Then `gnome-extensions enable vitals-plus@tutunak.github.io` inside that session.
 - X11: Alt+F2 → `restart`, then enable. Wayland sessions cannot restart in-place; log out.
 - Logs: `journalctl -f -o cat /usr/bin/gnome-shell`. Use `console.debug` / `warn` / `error`; keep volume low (journal is system-wide). `SHELL_DEBUG=backtrace-warnings` adds JS stacks. Looking Glass: Alt+F2 → `lg`.
 
@@ -57,7 +57,8 @@ Local clone: compile schemas after schema edits (`glib-compile-schemas --strict 
 ## Code in this repo
 
 - Do not poll or format on the main thread; keep `Gio.File.load_contents_async` / subprocess patterns.
-- Gettext: `_()` from the Extension/prefs import, domain `vitals`.
+- Gettext: `_()` from the Extension/prefs import, domain `vitals-plus` (`locale/vitals-plus.pot`, `locale/*/LC_MESSAGES/vitals-plus.po`).
+- Catalogs: edit `.pot`/`.po` entries by hand and recompile the `.mo` with `msgfmt`. Plain `xgettext` misses the Poedit keyword `_returnValue:2` and msgids passed to gettext dynamically (e.g. `'Average'` in `values.js`), and `msgmerge` against the out-of-sync `.pot` drops live translations.
 - GObject subclasses: `GObject.registerClass` + unique `GTypeName`.
 - Icons: `St.Icon` / `Gtk.Image`, not emoji.
 - Line length: stay under ~200 characters (EGO review UI).

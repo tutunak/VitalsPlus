@@ -15,4 +15,19 @@ if (fault === 'setter-false') {
 if (fault === 'apply-lost') {   // apply silently drops the write: read-back must catch it
     Gio.Settings.prototype.apply = function () { this.revert(); };
 }
+if (fault === 'persist-fail') {
+    // The keyfile backend took the write into its cache, but the file cannot be replaced: the settings dir turns
+    // read-only between the writer's first read and its apply. Only a check from another process sees it.
+    const orig = Gio.Settings.prototype.apply;
+    Gio.Settings.prototype.apply = function () {
+        GLib.chmod(`${GLib.get_user_config_dir()}/glib-2.0/settings`, 0o555);
+        orig.call(this);
+    };
+}
+if (fault === 'migrate-race' && helper.endsWith('/migrate.js') && rest[0] === 'empty') {
+    // Another writer sets a Vitals Plus value after the copy's first emptiness check, just before the last one.
+    const schema = Gio.SettingsSchemaSource.new_from_directory(rest[1], null, false).lookup(rest[2], false);
+    new Gio.Settings({settings_schema: schema}).set_int('update-time', 7);
+    Gio.Settings.sync();
+}
 await import(`file://${helper}`);

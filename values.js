@@ -42,7 +42,7 @@ const binary = [ 'B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB', 'ZiB', 'YiB' ];
 const hertz = [ 'Hz', 'KHz', 'MHz', 'GHz', 'THz', 'PHz', 'EHz', 'ZHz' ];
 
 export const Values = GObject.registerClass({
-       GTypeName: 'VitalsForkValues',
+       GTypeName: 'VitalsPlusValues',
 }, class Values extends GObject.Object {
 
     _init(settings, sensorIcons) {

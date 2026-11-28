@@ -3,5 +3,5 @@
   "name": "Vitals e2e probe",
   "description": "Throwaway test probe for tools/e2e: records MessageTray events and Vitals memory readings to a JSON-lines file. Installed only into the sandbox's temporary data dir.",
   "shell-version": ["50", "51"],
-  "url": "https://github.com/corecoding/Vitals"
+  "url": "https://github.com/tutunak/VitalsPlus"
 }
