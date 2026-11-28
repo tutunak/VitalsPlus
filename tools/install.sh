@@ -1,0 +1,525 @@
+#!/usr/bin/env bash
+# Install this fork of Vitals in place of the original, or switch back.
+# See `tools/install.sh --help`. Background: tools/RENAMING.md.
+set -euo pipefail
+
+# The extension this fork replaces. Never written to, uninstalled or deleted by this script.
+ORIGINAL_UUID='Vitals@CoreCoding.com'
+
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
+SCRIPT=$(basename "${BASH_SOURCE[0]}")
+
+EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+DRY_RUN=0
+PACK_ONLY=''
+RESTORE=0
+TMPD=''
+STAGE=''
+
+usage() {
+    cat <<EOF
+Usage: tools/$SCRIPT [--extensions-dir DIR] [--dry-run]
+       tools/$SCRIPT --restore-original [--extensions-dir DIR] [--dry-run]
+       tools/$SCRIPT --pack-only DIR
+       tools/$SCRIPT --help
+
+Install this fork (uuid and url from ./metadata.json) and select it in place of the
+original Vitals ($ORIGINAL_UUID). The original stays installed, untouched, but is
+deselected, so you can switch back with --restore-original.
+
+Install:
+  1. Builds a zip from the working tree: the release workflow's file set (no README.md,
+     AGENTS.md, howtouse.gif, tools/, *.po, *.pot), .mo files compiled from the .po files,
+     and schemas/gschemas.compiled (the release workflow leaves that one out).
+  2. Refuses, before changing anything, if the uuid is empty, not name@namespace, equals the
+     original's, or if the extensions dir (or a system extensions dir) already holds a
+     different extension under the fork's uuid (same uuid AND same url = this fork).
+  3. Unpacks into a staging dir inside the extensions dir, validates it, then publishes with
+     one rename (mv --exchange when an older copy of the fork exists, a plain rename
+     otherwise) and only then deletes the old copy. No 'gnome-extensions install --force':
+     it deletes the existing folder first.
+  4. Switches the selection in ONE gsettings transaction on org.gnome.shell: the fork is
+     added to enabled-extensions and removed from disabled-extensions, the original the
+     other way round. Other uuids keep their order. The result is read back and checked.
+
+The switch is pending until a fresh Shell: both copies register the same GTypes, so they
+cannot run in one Shell process. The running Shell turns the original off at once; the fork
+appears after you log out and back in (Wayland) or press Alt+F2, r (X11).
+
+Options:
+  --extensions-dir DIR   extensions dir to use (default: ~/.local/share/gnome-shell/extensions)
+  --dry-run              print every command that changes something instead of running it
+                         (the zip is still built, in a temp dir; settings are only read)
+  --pack-only DIR        only build DIR/<uuid>.shell-extension.zip, change nothing else
+  --restore-original     first check that the original is installed and loadable (the copy the
+                         Shell would load: user dir first, a system dir only if there is no
+                         user copy; metadata, extension.js, Shell version, settings schema),
+                         then select it and deselect the fork in one transaction. Deletes nothing.
+  -h, --help             this text
+
+Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/vitals-fork-install.lock).
+
+Caveat: dconf has no compare-and-swap. The read-back checks what was committed, but it
+cannot detect an edit made by another app (e.g. Extensions) between the script's read of
+the two lists and its apply; the stale lists would overwrite that edit. Do not toggle other
+extensions while this script runs.
+
+Refuses to run as root. Needs: zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock.
+EOF
+}
+
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+info() { printf '%s\n' "$*"; }
+
+# Run a command that changes something, or only print it with --dry-run.
+run() {
+    if ((DRY_RUN)); then
+        printf '+'
+        printf ' %q' "$@"
+        printf '\n'
+    else
+        "$@"
+    fi
+}
+
+cleanup() {
+    local rc=$?
+    # STAGE holds the new copy if publishing never happened, or the old copy after the exchange.
+    if [[ -n $STAGE && -d $STAGE ]]; then rm -rf -- "$STAGE"; fi
+    if [[ -n $TMPD && -d $TMPD ]]; then rm -rf -- "$TMPD"; fi
+    exit "$rc"
+}
+trap cleanup EXIT
+
+# --- JSON helper (stdlib python) ------------------------------------------------------------
+PY=$(cat <<'PYEOF'
+import json, sys
+
+def load(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        sys.stderr.write('%s: %s\n' % (path, e))
+        sys.exit(1)
+    if not isinstance(data, dict):
+        sys.stderr.write('%s: not a JSON object\n' % path)
+        sys.exit(1)
+    return data
+
+cmd = sys.argv[1]
+if cmd == 'get':                      # get FILE KEY -> string value, empty if not a string
+    v = load(sys.argv[2]).get(sys.argv[3])
+    print(v if isinstance(v, str) else '')
+elif cmd == 'same':                   # same FILE UUID URL -> exit 0 if both match and are non-empty
+    m = load(sys.argv[2])
+    ok = (isinstance(m.get('uuid'), str) and m.get('uuid') == sys.argv[3] and sys.argv[3] != ''
+          and isinstance(m.get('url'), str) and m.get('url') == sys.argv[4] and sys.argv[4] != '')
+    sys.exit(0 if ok else 1)
+elif cmd == 'validate':               # validate FILE UUID MAJOR: js/misc/extensionUtils.js (50.6)
+    m = load(sys.argv[2])
+    uuid, major = sys.argv[3], sys.argv[4]
+    for prop, kind in (('uuid', 'string'), ('name', 'string'), ('description', 'string'),
+                       ('shell-version', 'string array')):
+        v = m.get(prop)
+        if v is None or v is False or v == '' or v == 0:
+            sys.exit('missing "%s" property in metadata.json' % prop)
+        if kind == 'string' and not isinstance(v, str):
+            sys.exit('property "%s" is not of type string' % prop)
+        if kind == 'string array' and not (isinstance(v, list) and len(v) > 0
+                                           and all(isinstance(e, str) for e in v)):
+            sys.exit('property "%s" is not of type string array' % prop)
+    if m['uuid'] != uuid:
+        sys.exit('UUID "%s" from metadata.json does not match directory name "%s"' % (m['uuid'], uuid))
+    # js/ui/extensionSystem.js _isOutOfDate(): some(v => v.startsWith(major))
+    if not any(v.startswith(major) for v in m['shell-version']):
+        sys.exit('shell-version %s does not include the running Shell %s' % (m['shell-version'], major))
+else:
+    sys.exit('bad command')
+PYEOF
+)
+pyjson() { python3 -I -c "$PY" "$@"; }
+
+# --- settings helper (gjs): one delay()/apply() transaction on org.gnome.shell -----------------
+SWITCH_JS=$(cat <<'JSEOF'
+import Gio from 'gi://Gio';
+import {programArgs, exit} from 'system';
+
+// args: MODE FORK_UUID ORIGINAL_UUID [plan]
+//   MODE check    : schema present, both keys writable
+//   MODE switch   : select the fork, deselect the original
+//   MODE restore  : select the original, deselect the fork
+//   4th arg 'plan': read and print, change nothing
+const [mode, forkUuid, origUuid, planOnly] = programArgs;
+const SCHEMA = 'org.gnome.shell';
+const ENABLED = 'enabled-extensions';
+const DISABLED = 'disabled-extensions';
+
+function fail(msg) {
+    printerr(`error: ${msg}`);
+    exit(1);
+}
+
+const sameLists = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+const fmt = l => `[${l.map(u => `'${u}'`).join(', ')}]`;
+const without = (list, id) => list.filter(u => u !== id);
+const firstOnly = (list, id) => {
+    let seen = false;
+    return list.filter(u => u !== id || (!seen && (seen = true)));
+};
+const ensure = (list, id) => {
+    const l = firstOnly(list, id);
+    if (!l.includes(id))
+        l.push(id);
+    return l;
+};
+
+const source = Gio.SettingsSchemaSource.get_default();
+if (!source || !source.lookup(SCHEMA, true))
+    fail(`schema ${SCHEMA} is not installed`);
+
+if (!['check', 'switch', 'restore'].includes(mode))
+    fail(`bad mode ${mode}`);
+
+const settings = new Gio.Settings({schema_id: SCHEMA});
+for (const key of [ENABLED, DISABLED]) {
+    if (!settings.is_writable(key))
+        fail(`${SCHEMA} ${key} is not writable (locked by an administrator?)`);
+}
+if (mode === 'check')
+    exit(0);
+
+if (settings.get_boolean('disable-user-extensions'))
+    print('note: disable-user-extensions is on, so no user extension loads until it is turned off');
+
+const [on, off] = mode === 'switch' ? [forkUuid, origUuid] : [origUuid, forkUuid];
+
+if (planOnly !== 'plan')
+    settings.delay();
+
+try {
+    // Read immediately before setting.
+    const enabled = settings.get_strv(ENABLED);
+    const disabled = settings.get_strv(DISABLED);
+    const wantEnabled = ensure(without(enabled, off), on);
+    const wantDisabled = ensure(without(disabled, on), off);
+
+    print(`${ENABLED}: ${fmt(enabled)} -> ${fmt(wantEnabled)}`);
+    print(`${DISABLED}: ${fmt(disabled)} -> ${fmt(wantDisabled)}`);
+    if (planOnly === 'plan')
+        exit(0);
+
+    if (!settings.set_strv(ENABLED, wantEnabled) || !settings.set_strv(DISABLED, wantDisabled)) {
+        settings.revert();
+        fail(`could not set ${ENABLED}/${DISABLED}; nothing was applied`);
+    }
+    settings.apply();
+    Gio.Settings.sync();
+
+    const fresh = new Gio.Settings({schema_id: SCHEMA});
+    const gotEnabled = fresh.get_strv(ENABLED);
+    const gotDisabled = fresh.get_strv(DISABLED);
+    if (!sameLists(gotEnabled, wantEnabled) || !sameLists(gotDisabled, wantDisabled)) {
+        printerr(`error: read-back differs from what was intended; the lists now hold:\n  ${ENABLED}: ${fmt(gotEnabled)}\n  ${DISABLED}: ${fmt(gotDisabled)}`);
+        exit(1);
+    }
+    print('read back OK');
+} catch (e) {
+    if (planOnly !== 'plan') {
+        try {
+            settings.revert();
+        } catch {
+            // revert after a failed apply has nothing left to revert
+        }
+    }
+    fail(`${e.message ?? e}`);
+}
+JSEOF
+)
+
+# gsettings_switch MODE [plan]
+gsettings_switch() {
+    local helper="$TMPD/switch.js"
+    printf '%s\n' "$SWITCH_JS" >"$helper"
+    gjs -m "$helper" "$1" "$UUID" "$ORIGINAL_UUID" "${2:-}"
+}
+
+# --- argument parsing ---------------------------------------------------------------------------
+while (($#)); do
+    case $1 in
+        -h|--help) usage; exit 0 ;;
+        --dry-run) DRY_RUN=1 ;;
+        --restore-original) RESTORE=1 ;;
+        --extensions-dir)
+            (($# >= 2)) || { usage >&2; die '--extensions-dir needs a directory'; }
+            EXT_DIR=$2; shift ;;
+        --extensions-dir=*) EXT_DIR=${1#*=} ;;
+        --pack-only)
+            (($# >= 2)) || { usage >&2; die '--pack-only needs a directory'; }
+            PACK_ONLY=$2; shift ;;
+        --pack-only=*) PACK_ONLY=${1#*=} ;;
+        *) usage >&2; die "unknown argument: $1" ;;
+    esac
+    shift
+done
+
+[[ -n $EXT_DIR ]] || die '--extensions-dir is empty'
+if [[ -n $PACK_ONLY ]]; then
+    ((RESTORE == 0)) || die '--pack-only and --restore-original cannot be combined'
+    ((DRY_RUN == 0)) || die '--pack-only and --dry-run cannot be combined'
+fi
+
+((EUID != 0)) || die 'refusing to run as root: this installs into your own session'
+
+NEEDED=(zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock mktemp realpath)
+for cmd in "${NEEDED[@]}"; do
+    command -v "$cmd" >/dev/null 2>&1 || die "missing command: $cmd"
+done
+
+EXT_DIR=$(realpath -m -- "$EXT_DIR")
+TMPD=$(mktemp -d "${TMPDIR:-/tmp}/vitals-fork-install.XXXXXX")
+
+# --- identity of this fork, from ./metadata.json ------------------------------------------------
+META="$ROOT/metadata.json"
+[[ -f $META ]] || die "no metadata.json in $ROOT"
+UUID=$(pyjson get "$META" uuid) || die "cannot read uuid from $META"
+URL=$(pyjson get "$META" url) || die "cannot read url from $META"
+DOMAIN=$(pyjson get "$META" gettext-domain) || die "cannot read gettext-domain from $META"
+SCHEMA_ID=$(pyjson get "$META" settings-schema) || die "cannot read settings-schema from $META"
+
+[[ -n $UUID ]] || die "uuid in $META is empty"
+[[ $UUID =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$ ]] \
+    || die "uuid '$UUID' in $META is not of the form name@namespace"
+[[ ${UUID,,} != "${ORIGINAL_UUID,,}" ]] \
+    || die "uuid in $META is the original's ($ORIGINAL_UUID); this script never touches the original"
+[[ -n $URL ]] || die "url in $META is empty"
+[[ -n $DOMAIN ]] || die "gettext-domain in $META is empty"
+
+# --- zip build ----------------------------------------------------------------------------------
+# Same file set as .github/workflows/main.yml, except schemas/gschemas.compiled is included.
+build_zip() {
+    local out=$1 src="$TMPD/src" e po bundle_uuid
+    mkdir "$src"
+    (
+        cd "$ROOT"
+        shopt -s nullglob
+        for e in *; do   # `*` skips dotfiles, as in the workflow's `zip -r *`
+            case $e in
+                README.md|AGENTS.md|howtouse.gif|tools|vitals.zip) continue ;;
+            esac
+            cp -a -- "$e" "$src/"
+        done
+    )
+    # Compile catalogs the way the workflow does, then drop the sources.
+    for po in "$src"/locale/*/LC_MESSAGES/"$DOMAIN".po; do
+        [[ -e $po ]] || continue
+        msgfmt "$po" -o "${po%.po}.mo" || die "msgfmt failed for ${po#"$src"/}"
+    done
+    if [[ -d $src/locale ]]; then
+        find "$src/locale" \( -name '*.po' -o -name '*.pot' \) -type f -delete
+    fi
+    [[ -f $src/extension.js ]] || die 'extension.js is missing from the working tree'
+    if [[ -d $src/schemas ]]; then
+        rm -f -- "$src/schemas/gschemas.compiled"
+        glib-compile-schemas --strict "$src/schemas" || die 'glib-compile-schemas failed'
+    fi
+    rm -f -- "$out"
+    (cd "$src" && zip -q -r -X "$out" .) || die 'zip failed'
+    bundle_uuid=$(unzip -p "$out" metadata.json | pyjson_stdin) || die 'bundle has no readable metadata.json'
+    [[ $bundle_uuid == "$UUID" ]] || die "bundle metadata.json uuid '$bundle_uuid' differs from '$UUID'"
+}
+# uuid of a metadata.json piped on stdin
+pyjson_stdin() {
+    local f="$TMPD/bundle-metadata.json"
+    cat >"$f"
+    pyjson get "$f" uuid
+}
+
+# --- helpers on installed copies ----------------------------------------------------------------
+system_ext_dirs() {
+    local d IFS=:
+    for d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+        [[ -n $d ]] || continue
+        d=$(realpath -m -- "$d/gnome-shell/extensions")
+        [[ $d == "$EXT_DIR" ]] && continue
+        printf '%s\n' "$d"
+    done
+}
+
+is_this_fork() { [[ -f $1/metadata.json ]] && pyjson same "$1/metadata.json" "$UUID" "$URL" 2>/dev/null; }
+
+# The copy of a uuid the Shell would load: user dir first, a system dir only if there is no user copy.
+find_loaded_copy() {
+    local uuid=$1 d
+    if [[ -d $EXT_DIR/$uuid ]]; then printf '%s\n' "$EXT_DIR/$uuid"; return 0; fi
+    while IFS= read -r d; do
+        if [[ -d $d/$uuid ]]; then printf '%s\n' "$d/$uuid"; return 0; fi
+    done < <(system_ext_dirs)
+    return 1
+}
+
+take_lock() {
+    local dir=${XDG_RUNTIME_DIR:-}
+    [[ -n $dir && -d $dir ]] || die 'XDG_RUNTIME_DIR is not set; no place for the lock file'
+    exec 9>"$dir/vitals-fork-install.lock"
+    flock -w 30 9 || die "another $SCRIPT run holds $dir/vitals-fork-install.lock"
+}
+
+validate_bundle_dir() {
+    local dir=$1
+    pyjson same "$dir/metadata.json" "$UUID" "$URL" || die "staged metadata.json does not carry uuid $UUID and url $URL"
+    [[ -f $dir/extension.js ]] || die 'staged copy has no extension.js'
+    if [[ -n $SCHEMA_ID ]]; then
+        [[ -d $dir/schemas ]] || die 'staged copy has no schemas/ dir'
+        glib-compile-schemas --strict "$dir/schemas" || die 'glib-compile-schemas failed on the staged copy'
+        [[ -f $dir/schemas/gschemas.compiled ]] || die 'staged copy has no schemas/gschemas.compiled'
+        gsettings --schemadir "$dir/schemas" list-keys "$SCHEMA_ID" >/dev/null 2>&1 \
+            || die "schema $SCHEMA_ID cannot be opened from the staged copy"
+    fi
+}
+
+hint() {
+    if [[ $1 == switch ]]; then
+        cat <<EOF
+
+Pending: the fork runs only in a fresh Shell (both copies register the same GTypes).
+The running Shell switches the original off at once, so the top bar shows no Vitals until then.
+  Wayland: log out and back in.
+  X11:     press Alt+F2, type r, Enter.
+Go back with: tools/$SCRIPT --restore-original
+EOF
+    else
+        cat <<EOF
+
+Pending: if the fork was already loaded, the original runs only in a fresh Shell.
+  Wayland: log out and back in.
+  X11:     press Alt+F2, type r, Enter.
+EOF
+    fi
+    echo 'Note: do not toggle other extensions while this script runs (dconf has no compare-and-swap).'
+}
+
+# --- pack only ----------------------------------------------------------------------------------
+if [[ -n $PACK_ONLY ]]; then
+    mkdir -p -- "$PACK_ONLY"
+    build_zip "$TMPD/bundle.zip"
+    mv -f -- "$TMPD/bundle.zip" "$PACK_ONLY/$UUID.shell-extension.zip"
+    info "wrote $PACK_ONLY/$UUID.shell-extension.zip"
+    exit 0
+fi
+
+# --- restore original ---------------------------------------------------------------------------
+if ((RESTORE)); then
+    ((DRY_RUN)) || take_lock
+
+    # 1. the fork's uuid: refuse to deselect something that is not this fork
+    if loaded=$(find_loaded_copy "$UUID"); then
+        is_this_fork "$loaded" || die "$loaded is not this fork (uuid and url differ); not touching the selection"
+    fi
+
+    # 2. the original must be installed and loadable, as the Shell would load it
+    orig=$(find_loaded_copy "$ORIGINAL_UUID") || die "the original ($ORIGINAL_UUID) is not installed; lists unchanged"
+    shell_version=$(gnome-shell --version 2>/dev/null) || die 'cannot run gnome-shell --version'
+    major=$(sed -n -E 's/^[^0-9]*([0-9]+).*/\1/p' <<<"$shell_version")
+    [[ -n $major ]] || die "cannot read the Shell major version from '$shell_version'"
+    pyjson validate "$orig/metadata.json" "$ORIGINAL_UUID" "$major" \
+        || die "original at $orig is not loadable (metadata.json); lists unchanged"
+    [[ -f $orig/extension.js ]] || die "original at $orig has no extension.js; lists unchanged"
+    orig_schema=$(pyjson get "$orig/metadata.json" settings-schema)
+    if [[ -n $orig_schema ]]; then
+        gsettings --schemadir "$orig/schemas" list-keys "$orig_schema" >/dev/null 2>&1 \
+            || die "original at $orig: schema $orig_schema cannot be opened from $orig/schemas; lists unchanged"
+    fi
+    info "original OK: $orig (Shell $major)"
+
+    gsettings_switch check
+    if ((DRY_RUN)); then
+        info '+ gsettings transaction on org.gnome.shell (delay/apply, read back):'
+        gsettings_switch restore plan
+    else
+        gsettings_switch restore
+    fi
+    ((DRY_RUN)) || hint restore
+    exit 0
+fi
+
+# --- install ------------------------------------------------------------------------------------
+build_zip "$TMPD/bundle.zip"
+info "built $UUID bundle ($(unzip -Z1 "$TMPD/bundle.zip" | wc -l) entries)"
+
+((DRY_RUN)) || take_lock
+
+# Ownership of every copy we would replace or shadow.
+TARGET="$EXT_DIR/$UUID"
+if [[ -L $TARGET ]]; then
+    die "$TARGET is a symlink; remove it yourself first"
+fi
+if [[ -e $TARGET ]]; then
+    [[ -d $TARGET ]] || die "$TARGET exists and is not a directory"
+    is_this_fork "$TARGET" || die "$TARGET exists but is not this fork (uuid and url differ); not touching it"
+fi
+while IFS= read -r d; do
+    if [[ -e $d/$UUID ]]; then
+        is_this_fork "$d/$UUID" || die "$d/$UUID would be shadowed but is not this fork; not touching anything"
+    fi
+done < <(system_ext_dirs)
+
+gsettings_switch check   # keys writable? (reads only)
+
+if [[ -e $TARGET ]]; then
+    mv_help=$(mv --help 2>&1) || true
+    [[ $mv_help == *--exchange* ]] || die 'this mv has no --exchange; cannot replace the old copy atomically'
+fi
+
+# Stage, inside the extensions dir (same filesystem).
+if ((DRY_RUN)); then
+    run mkdir -p -- "$EXT_DIR"
+    STAGE_DISPLAY="$EXT_DIR/.$UUID.stage.XXXXXX"
+    CHECK_DIR="$TMPD/check"
+    mkdir "$CHECK_DIR"
+    unzip -q "$TMPD/bundle.zip" -d "$CHECK_DIR"
+    validate_bundle_dir "$CHECK_DIR"
+    run mktemp -d "$STAGE_DISPLAY"
+    run unzip -q "$TMPD/bundle.zip" -d "$STAGE_DISPLAY"
+    run chmod 755 "$STAGE_DISPLAY"
+    run glib-compile-schemas --strict "$STAGE_DISPLAY/schemas"
+    if [[ -e $TARGET ]]; then
+        run mv -T --exchange -- "$STAGE_DISPLAY" "$TARGET"
+        run rm -rf -- "$STAGE_DISPLAY"
+    else
+        run mv -T -- "$STAGE_DISPLAY" "$TARGET"
+    fi
+    info '+ gsettings transaction on org.gnome.shell (delay/apply, read back):'
+    gsettings_switch switch plan
+    info '(dry run: nothing was changed)'
+    exit 0
+fi
+
+mkdir -p -- "$EXT_DIR"
+# Leftovers of an interrupted run (we hold the lock, so none is in use).
+for old in "$EXT_DIR/.$UUID.stage."*; do
+    if [[ -d $old ]]; then
+        info "removing leftover staging dir $old"
+        rm -rf -- "$old"
+    fi
+done
+
+STAGE=$(mktemp -d "$EXT_DIR/.$UUID.stage.XXXXXX")
+chmod 755 "$STAGE"
+unzip -q "$TMPD/bundle.zip" -d "$STAGE"
+validate_bundle_dir "$STAGE"
+
+# Publish with one rename; the old copy is deleted only afterwards (by the exit trap, in STAGE).
+if [[ -e $TARGET ]]; then
+    mv -T --exchange -- "$STAGE" "$TARGET" || die "could not exchange $STAGE and $TARGET; previous copy untouched"
+else
+    mv -T -- "$STAGE" "$TARGET" || die "could not move $STAGE to $TARGET"
+fi
+info "installed $TARGET"
+if [[ -d $STAGE ]]; then
+    rm -rf -- "$STAGE"
+fi
+STAGE=''
+
+gsettings_switch switch
+hint switch

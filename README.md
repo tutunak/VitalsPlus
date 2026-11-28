@@ -1,6 +1,26 @@
 Vitals
 ====================================
 
+## This fork
+
+This is [tutunak/Vitals](https://github.com/tutunak/Vitals), a fork of [corecoding/Vitals](https://github.com/corecoding/Vitals). It installs as its own extension (`vitals-fork@tutunak.github.io`, shown as "Vitals (fork)"), so upstream updates from extensions.gnome.org never overwrite it. It keeps upstream's settings schema, so your Vitals settings carry over.
+
+**Differs from upstream:** memory usage notifications, requested in [corecoding/Vitals#617](https://github.com/corecoding/Vitals/issues/617) (a desktop notification when a sensor, e.g. free memory, crosses a threshold).
+
+**Install** (replaces the original Vitals, which stays installed but switched off):
+
+    tools/install.sh
+
+The script builds the extension from this checkout, installs it into `~/.local/share/gnome-shell/extensions/`, and in one settings change selects the fork and deselects the original. The switch takes effect in a fresh Shell: log out and back in (Wayland) or press Alt+F2, `r` (X11). `tools/install.sh --help` lists the options (`--dry-run`, `--pack-only DIR`).
+
+**Go back to the original:**
+
+    tools/install.sh --restore-original
+
+This checks that the original is installed and loadable, then selects it again and deselects the fork. It deletes nothing. Log out and back in afterwards.
+
+Renaming the fork for extensions.gnome.org: see [tools/RENAMING.md](tools/RENAMING.md).
+
 Vitals is a GNOME Shell extension for displaying your computer's temperature, voltage, fan speed, memory usage, processor load, system resources, network speed and storage stats in your GNOME Shell's top menu bar. This is a one stop shop to monitor all of your vital sensors. Vitals uses asynchronous polling to provide a smooth user experience.
 
 ![How it works](https://raw.githubusercontent.com/corecoding/Vitals/main/howtouse.gif)
