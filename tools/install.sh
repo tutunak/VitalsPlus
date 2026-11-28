@@ -34,6 +34,8 @@ Install:
   2. Refuses, before changing anything, if the uuid is empty, not name@namespace, equals the
      original's, or if the extensions dir (or a system extensions dir) already holds a
      different extension under the fork's uuid (same uuid AND same url = this fork).
+     Also refuses if org.gnome.shell allow-extension-installation is off (the Shell then ignores
+     the user extensions dir, so the fork would never load).
   3. Unpacks into a staging dir inside the extensions dir, validates it, then publishes with
      one rename (mv --exchange when an older copy of the fork exists, a plain rename
      otherwise) and only then deletes the old copy. No 'gnome-extensions install --force':
@@ -46,6 +48,9 @@ The switch is pending until a fresh Shell: both copies register the same GTypes,
 cannot run in one Shell process. The running Shell turns the original off at once; the fork
 appears after you log out and back in (Wayland) or press Alt+F2, r (X11).
 
+A staging dir left behind by a killed run (.<uuid>.stage.*) is reported but never deleted
+automatically; this script deletes only the staging dir it created itself.
+
 Options:
   --extensions-dir DIR   extensions dir to use (default: ~/.local/share/gnome-shell/extensions)
   --dry-run              print every command that changes something instead of running it
@@ -55,6 +60,9 @@ Options:
                          Shell would load: user dir first, a system dir only if there is no
                          user copy; metadata, extension.js, Shell version, settings schema),
                          then select it and deselect the fork in one transaction. Deletes nothing.
+                         Every copy under the fork's uuid (user and system dirs) must be this fork.
+                         The original's settings-schema must be a compiled schema with a fixed path
+                         in its own schemas/ dir.
   -h, --help             this text
 
 Install and restore take one lock (flock on \$XDG_RUNTIME_DIR/vitals-fork-install.lock).
@@ -244,20 +252,52 @@ gsettings_switch() {
     gjs -m "$helper" "$1" "$UUID" "$ORIGINAL_UUID" "${2:-}"
 }
 
+# Opens a schema the way the Shell does for an extension (js/extensions/sharedInternals.js): from the
+# extension's own compiled schemas/ dir only (no fallback to system schemas), and it must have a fixed
+# path (the Shell builds a Gio.Settings without a path).
+SCHEMA_JS=$(cat <<'JSEOF'
+import Gio from 'gi://Gio';
+import {programArgs, exit} from 'system';
+
+const [dir, id] = programArgs;
+try {
+    const source = Gio.SettingsSchemaSource.new_from_directory(dir, null, false);
+    const schema = source.lookup(id, false);
+    if (!schema) {
+        printerr(`schema ${id} is not in the compiled schemas of ${dir}`);
+        exit(1);
+    }
+    if (schema.get_path() === null) {
+        printerr(`schema ${id} is relocatable (no fixed path)`);
+        exit(1);
+    }
+} catch (e) {
+    printerr(`${dir}: ${e.message ?? e}`);
+    exit(1);
+}
+JSEOF
+)
+# check_schema DIR ID: DIR holds a compiled schema ID with a fixed path
+check_schema() {
+    local helper="$TMPD/schema.js"
+    printf '%s\n' "$SCHEMA_JS" >"$helper"
+    gjs -m "$helper" "$1" "$2"
+}
+
 # --- argument parsing ---------------------------------------------------------------------------
 while (($#)); do
     case $1 in
         -h|--help) usage; exit 0 ;;
         --dry-run) DRY_RUN=1 ;;
         --restore-original) RESTORE=1 ;;
-        --extensions-dir)
-            (($# >= 2)) || { usage >&2; die '--extensions-dir needs a directory'; }
-            EXT_DIR=$2; shift ;;
-        --extensions-dir=*) EXT_DIR=${1#*=} ;;
-        --pack-only)
-            (($# >= 2)) || { usage >&2; die '--pack-only needs a directory'; }
-            PACK_ONLY=$2; shift ;;
-        --pack-only=*) PACK_ONLY=${1#*=} ;;
+        --extensions-dir|--pack-only)
+            # The value must be present and must not be another option (use ./-dir for such a name).
+            (($# >= 2)) && [[ -n $2 && $2 != -* ]] || die "$1 needs a directory argument, not '${2-}'"
+            if [[ $1 == --pack-only ]]; then PACK_ONLY=$2; else EXT_DIR=$2; fi
+            shift ;;
+        --extensions-dir=*|--pack-only=*)
+            [[ -n ${1#*=} ]] || die "${1%%=*} needs a non-empty directory"
+            if [[ $1 == --pack-only=* ]]; then PACK_ONLY=${1#*=}; else EXT_DIR=${1#*=}; fi ;;
         *) usage >&2; die "unknown argument: $1" ;;
     esac
     shift
@@ -323,6 +363,11 @@ build_zip() {
         rm -f -- "$src/schemas/gschemas.compiled"
         glib-compile-schemas --strict "$src/schemas" || die 'glib-compile-schemas failed'
     fi
+    if [[ -n $SCHEMA_ID ]]; then   # glib-compile-schemas exits 0 when there is no .gschema.xml at all
+        compgen -G "$src/schemas/*.gschema.xml" >/dev/null || die "no schemas/*.gschema.xml in the working tree, but metadata.json declares $SCHEMA_ID"
+        [[ -f $src/schemas/gschemas.compiled ]] || die 'schemas/gschemas.compiled was not produced'
+        check_schema "$src/schemas" "$SCHEMA_ID" || die "schema $SCHEMA_ID is not usable from the bundle's schemas/"
+    fi
     rm -f -- "$out"
     (cd "$src" && zip -q -r -X "$out" .) || die 'zip failed'
     bundle_uuid=$(unzip -p "$out" metadata.json | pyjson_stdin) || die 'bundle has no readable metadata.json'
@@ -337,8 +382,9 @@ pyjson_stdin() {
 
 # --- helpers on installed copies ----------------------------------------------------------------
 system_ext_dirs() {
-    local d IFS=:
-    for d in ${XDG_DATA_DIRS:-/usr/local/share:/usr/share}; do
+    local d dirs
+    IFS=: read -r -a dirs <<<"${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"   # split only, no globbing
+    for d in "${dirs[@]}"; do
         [[ -n $d ]] || continue
         d=$(realpath -m -- "$d/gnome-shell/extensions")
         [[ $d == "$EXT_DIR" ]] && continue
@@ -348,10 +394,33 @@ system_ext_dirs() {
 
 is_this_fork() { [[ -f $1/metadata.json ]] && pyjson same "$1/metadata.json" "$UUID" "$URL" 2>/dev/null; }
 
+# The Shell ignores the whole user extensions dir when org.gnome.shell allow-extension-installation is false
+# (js/ui/extensionSystem.js _loadExtensions: collectFromDatadirs('extensions', includeUserDir)).
+USER_DIR_ACTIVE=1
+read_policy() {
+    local v
+    v=$(gsettings get org.gnome.shell allow-extension-installation 2>/dev/null) \
+        || die 'cannot read org.gnome.shell allow-extension-installation'
+    if [[ $v == false ]]; then USER_DIR_ACTIVE=0; fi
+}
+
+# Every copy under the fork's uuid the Shell could load (user dir only when it is active) must be this fork.
+check_fork_owned_everywhere() {
+    local d
+    if ((USER_DIR_ACTIVE)) && [[ -e $EXT_DIR/$UUID ]]; then
+        is_this_fork "$EXT_DIR/$UUID" || die "$EXT_DIR/$UUID is not this fork (uuid and url differ); not touching the selection"
+    fi
+    while IFS= read -r d; do
+        if [[ -e $d/$UUID ]]; then
+            is_this_fork "$d/$UUID" || die "$d/$UUID is not this fork (uuid and url differ); not touching the selection"
+        fi
+    done < <(system_ext_dirs)
+}
+
 # The copy of a uuid the Shell would load: user dir first, a system dir only if there is no user copy.
 find_loaded_copy() {
     local uuid=$1 d
-    if [[ -d $EXT_DIR/$uuid ]]; then printf '%s\n' "$EXT_DIR/$uuid"; return 0; fi
+    if ((USER_DIR_ACTIVE)) && [[ -d $EXT_DIR/$uuid ]]; then printf '%s\n' "$EXT_DIR/$uuid"; return 0; fi
     while IFS= read -r d; do
         if [[ -d $d/$uuid ]]; then printf '%s\n' "$d/$uuid"; return 0; fi
     done < <(system_ext_dirs)
@@ -373,8 +442,7 @@ validate_bundle_dir() {
         [[ -d $dir/schemas ]] || die 'staged copy has no schemas/ dir'
         glib-compile-schemas --strict "$dir/schemas" || die 'glib-compile-schemas failed on the staged copy'
         [[ -f $dir/schemas/gschemas.compiled ]] || die 'staged copy has no schemas/gschemas.compiled'
-        gsettings --schemadir "$dir/schemas" list-keys "$SCHEMA_ID" >/dev/null 2>&1 \
-            || die "schema $SCHEMA_ID cannot be opened from the staged copy"
+        check_schema "$dir/schemas" "$SCHEMA_ID" || die "schema $SCHEMA_ID cannot be opened from the staged copy"
     fi
 }
 
@@ -411,11 +479,11 @@ fi
 # --- restore original ---------------------------------------------------------------------------
 if ((RESTORE)); then
     ((DRY_RUN)) || take_lock
+    read_policy
+    ((USER_DIR_ACTIVE)) || info 'note: allow-extension-installation is off; the Shell ignores the user extensions dir'
 
-    # 1. the fork's uuid: refuse to deselect something that is not this fork
-    if loaded=$(find_loaded_copy "$UUID"); then
-        is_this_fork "$loaded" || die "$loaded is not this fork (uuid and url differ); not touching the selection"
-    fi
+    # 1. the fork's uuid: deselecting it affects every location, so every copy must be this fork
+    check_fork_owned_everywhere
 
     # 2. the original must be installed and loadable, as the Shell would load it
     orig=$(find_loaded_copy "$ORIGINAL_UUID") || die "the original ($ORIGINAL_UUID) is not installed; lists unchanged"
@@ -426,10 +494,9 @@ if ((RESTORE)); then
         || die "original at $orig is not loadable (metadata.json); lists unchanged"
     [[ -f $orig/extension.js ]] || die "original at $orig has no extension.js; lists unchanged"
     orig_schema=$(pyjson get "$orig/metadata.json" settings-schema)
-    if [[ -n $orig_schema ]]; then
-        gsettings --schemadir "$orig/schemas" list-keys "$orig_schema" >/dev/null 2>&1 \
-            || die "original at $orig: schema $orig_schema cannot be opened from $orig/schemas; lists unchanged"
-    fi
+    [[ -n $orig_schema ]] || die "original at $orig declares no settings-schema (missing or not a string); lists unchanged"
+    check_schema "$orig/schemas" "$orig_schema" \
+        || die "original at $orig: schema $orig_schema cannot be opened from $orig/schemas; lists unchanged"
     info "original OK: $orig (Shell $major)"
 
     gsettings_switch check
@@ -448,6 +515,8 @@ build_zip "$TMPD/bundle.zip"
 info "built $UUID bundle ($(unzip -Z1 "$TMPD/bundle.zip" | wc -l) entries)"
 
 ((DRY_RUN)) || take_lock
+read_policy
+((USER_DIR_ACTIVE)) || die 'org.gnome.shell allow-extension-installation is off: the Shell ignores the user extensions dir, so an installed fork would never load; nothing changed'
 
 # Ownership of every copy we would replace or shadow.
 TARGET="$EXT_DIR/$UUID"
@@ -496,11 +565,11 @@ if ((DRY_RUN)); then
 fi
 
 mkdir -p -- "$EXT_DIR"
-# Leftovers of an interrupted run (we hold the lock, so none is in use).
+# Only this run's own staging dir is ever deleted. Say so if a killed run left one behind
+# (the Shell logs it as a broken extension at login); it is not removed automatically.
 for old in "$EXT_DIR/.$UUID.stage."*; do
     if [[ -d $old ]]; then
-        info "removing leftover staging dir $old"
-        rm -rf -- "$old"
+        info "note: leftover staging dir $old (from an interrupted run?); remove it by hand once you have checked it"
     fi
 done
 

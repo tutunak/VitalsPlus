@@ -10,6 +10,17 @@ run on commit `6803448` plus this change. **Line numbers drift** (the memory-not
 
 Do the rename in one commit, install it with `tools/install.sh`, and check `journalctl -f -o cat /usr/bin/gnome-shell`.
 
+## Order of operations when the old fork is already installed
+
+`install.sh` reads the fork's uuid from the tree, and it only ever deselects the original (`Vitals@CoreCoding.com`)
+and the uuid in the tree. After a rename with GTypes and panel role made unique, an old fork that stays
+selected would load next to the renamed one: two indicators, two sets of notifications.
+
+- [ ] **Before** changing `metadata.json`, with the tree still on the old uuid: `tools/install.sh --restore-original`. That deselects the old fork uuid (and reselects the original).
+- [ ] Rename, then `tools/install.sh`: it selects the new uuid and deselects the original.
+- [ ] After the new copy works: delete the old fork's folder by hand (`~/.local/share/gnome-shell/extensions/vitals-fork@tutunak.github.io`); the script never deletes it. Optionally remove the old uuid from `disabled-extensions` (Extensions app).
+- [ ] If the old uuid is still selected after the rename (the order above was skipped): `gnome-extensions disable vitals-fork@tutunak.github.io`, or edit `enabled-extensions` in the Extensions app / dconf editor. Running `--restore-original` after the rename does not help: it deselects the new uuid.
+
 ## 0. Decide the names first
 
 - [ ] New display name, unique on EGO (the guidelines require a fork to have a name that distinguishes it; "Vitals (fork)" is a placeholder).
