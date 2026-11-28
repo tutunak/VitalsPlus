@@ -47,9 +47,11 @@ host:  run.py (driver, stdlib Python)
   stale `gschemas.compiled`, as in `.github/workflows/main.yml` — then `msgfmt` for each locale and
   `glib-compile-schemas --strict`, into `data/gnome-shell/extensions/<uuid>/`; the probe extension next to it.
   The uuid, name and schema id are read from `metadata.json`, never hard-coded; the uuid must be a single path
-  component (no `/`, `.` or `..`). A symlink or non-regular file anywhere in the staged set is refused, every
-  input is opened with `O_NOFOLLOW`, and `msgfmt` gets each `.po` on stdin, so nothing outside the source tree
-  (e.g. under the real home) can be copied into `/work`.
+  component (no `/`, `.` or `..`). The source dir is opened once and walked by descriptor: each subdirectory is
+  opened relative to its parent's fd with `O_DIRECTORY|O_NOFOLLOW` and each file read relative to its directory's
+  fd with `O_NOFOLLOW`, so a directory swapped for a symlink mid-walk is refused, not followed. Symlinks and
+  non-regular files are refused, and `msgfmt` gets each `.po` on stdin, so nothing outside the source tree (e.g.
+  under the real home) can be copied into `/work`.
 - **Sandbox**: `--clearenv` plus only the variables the driver sets; `/usr` and `/etc` read-only (with the
   merged-`/usr` symlinks), fresh `/proc` and `/dev`, tmpfs on `/tmp`, `/run`, `/var` and `/home`, the checkout
   read-only at `/src`, the work dir read-write at `/work`, `0700` dirs for `XDG_RUNTIME_DIR` and the bus
@@ -119,10 +121,12 @@ the headline starts with `<name>: `.
   `systemctl --user kill --signal=SIGKILL vitals-e2e-<token>.service` — the kernel delivers it to every
   process in the unit's cgroup, whatever state bwrap's monitor or PID 1 is in — repeated every 0.3 s until the
   launcher (`systemd-run`) has exited **and** `systemctl --user is-active` says `inactive` or `unknown`, bounded
-  at 30 s; past the bound the row reports cleanup as unconfirmed (FAIL). A kill that lands before `systemd-run`
-  has registered the unit fails ("not loaded") while the launcher can still start it, which is why neither that
-  failure nor an inactive state counts until the launcher is done. This is the only thing the driver ever
-  signals. `systemd-run` runs in its own session, so a terminal Ctrl-C reaches only the driver, and SIGINT,
+  at 30 s; past the bound the row reports cleanup as unconfirmed (FAIL) with the last error. A kill that lands
+  before `systemd-run` has registered the unit fails ("not loaded") while the launcher can still start it, which
+  is why an inactive state counts only once the launcher is done. The same kill also runs, without any forced
+  reason, whenever the launcher has exited but the unit is still active (a transient unit outlives a launcher
+  that died). Each `systemctl` call is limited to the time left and its errors (timeouts included) stay inside the
+  loop, so the leftover scan and the report always run. This is the only thing the driver ever signals. `systemd-run` runs in its own session, so a terminal Ctrl-C reaches only the driver, and SIGINT,
   SIGTERM and SIGHUP are blocked around its `Popen`, so an interruption can't lose the launcher's handle.
 - The run passes only when it ended without forced teardown **and** `systemd-run` exited 0 (the session
   stage's, PID 1's and bwrap's exit code; a `RuntimeMaxSec` stop is non-zero), on top of the evidence rows.
@@ -136,9 +140,14 @@ the headline starts with `<name>: `.
 
 `--workdir` names a parent. The driver refuses a parent inside `~/.config`, `~/.local`, `$XDG_CONFIG_HOME`,
 `$XDG_DATA_HOME`, the checkout or `--source-dir` (exit 2, nothing created), then creates a fresh `0700` child
-with `mkdtemp` (atomic). Only that child is staged, bound as `/work` and removed: after a full PASS without
-`--keep`, and only if `lstat` still shows the same directory (same dev/inode, not a symlink). Anything else in the
-parent is never visible in the sandbox and never deleted. On failure the child is kept and its `out/` holds
+with an atomic `mkdir` of a random name relative to a held fd on the parent, and holds the child open by fd too.
+Only that child is staged, bound as `/work` and removed, after a full PASS without `--keep`. Removal checks that
+the child's name still has the recorded dev/inode, deletes the contents through the held fd (entries examined with
+`lstat` relative to their directory's fd, subdirectories opened `O_DIRECTORY|O_NOFOLLOW` and checked, links and
+files unlinked), so renames in a shared parent can't redirect the recursive part; the then-empty entry is removed
+by name only while that name still has the recorded identity (`rmdir` can only take an empty directory).
+Otherwise the tree is retained and the run reports cleanup unconfirmed (exit 1). Anything else in the parent is
+never visible in the sandbox and never deleted. On failure the child is kept and its `out/` holds
 `sandbox.log`, `shell.log`, `probe.jsonl`, `pid1.json`, `results.json` and `host-results.json`.
 
 Everything in `out/` after launch is untrusted (the extension under test ran with write access to it). The driver

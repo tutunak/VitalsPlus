@@ -16,7 +16,6 @@ import os
 import pwd
 import secrets
 import select
-import shutil
 import signal
 import stat
 import subprocess
@@ -97,9 +96,9 @@ def scan_marker(token):
     return hits, unreadable
 
 
-def unit_state(unit):
-    r = subprocess.run(['systemctl', '--user', 'is-active', f'{unit}.service'],
-                       capture_output=True, text=True, timeout=15)
+def unit_state(unit, timeout=15, runner=subprocess.run):
+    r = runner(['systemctl', '--user', 'is-active', f'{unit}.service'],
+               capture_output=True, text=True, timeout=timeout)
     # An unreachable manager prints nothing: that must not read as an ended unit.
     return r.stdout.strip() or f'error (rc {r.returncode}: {r.stderr.strip()})'
 
@@ -196,45 +195,66 @@ def write_report(dir_fd, name, obj):
     os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
 
 
-def stage_tree(source, dest, rel=''):
-    """Copy the release zip's file set from `source` into the new dir `dest`. Symlinks and non-regular
-    files anywhere in the staged set are refused, so nothing outside the source tree can be copied in.
-    Returns [(rel path of a vitals.po, its bytes)] for msgfmt."""
+DIR_OPEN = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def open_dir(name, dir_fd=None):
+    """A directory fd that never resolves a symlink in its last component (ELOOP/ENOTDIR -> StageError)."""
+    try:
+        return os.open(name, DIR_OPEN, dir_fd=dir_fd)
+    except OSError as e:
+        raise StageError(f'{name}: not a plain directory ({e.strerror})') from None
+
+
+def stage_tree(src_fd, dest, rel='', on_dir=None):
+    """Copy the release zip's file set from the directory open as `src_fd` into the new dir `dest`.
+
+    The walk never resolves a pathname: each child directory is opened relative to its parent's fd with
+    O_DIRECTORY|O_NOFOLLOW and each file is read relative to its directory's fd, so a directory swapped for a
+    symlink mid-walk is refused instead of followed. Symlinks and non-regular files are refused too.
+    Returns [(rel path of a vitals.po, its bytes)] for msgfmt. `on_dir(name)` is a self-test hook run between
+    checking a directory entry and opening it."""
     os.mkdir(dest, 0o755)
     pos = []
-    with os.scandir(source) as it:
-        entries = sorted(it, key=lambda e: e.name)
-    for entry in entries:
-        relpath = os.path.join(rel, entry.name)
-        top = rel.split(os.sep)[0] if rel else entry.name
-        if entry.name.startswith('.') or entry.name == '__pycache__' or (not rel and entry.name in ZIP_EXCLUDE_TOP):
+    for name in sorted(os.listdir(src_fd)):
+        relpath = os.path.join(rel, name)
+        top = rel.split(os.sep)[0] if rel else name
+        if name.startswith('.') or name == '__pycache__' or (not rel and name in ZIP_EXCLUDE_TOP):
             continue
-        if entry.is_symlink():
+        st = os.stat(name, dir_fd=src_fd, follow_symlinks=False)
+        if stat.S_ISLNK(st.st_mode):
             raise StageError(f'refusing symlink in the staged source tree: {relpath}')
-        if top == 'locale' and (entry.name.endswith('.po') or entry.name == 'vitals.pot'):
-            if entry.name == 'vitals.po' and entry.is_file(follow_symlinks=False):
-                pos.append((relpath, read_regular(entry.path)))
+        if top == 'locale' and (name.endswith('.po') or name == 'vitals.pot'):
+            if name == 'vitals.po' and stat.S_ISREG(st.st_mode):
+                pos.append((relpath, read_regular(name, dir_fd=src_fd)))
             continue
         if relpath == os.path.join('schemas', 'gschemas.compiled'):
             continue
-        if entry.is_dir(follow_symlinks=False):
-            pos += stage_tree(entry.path, os.path.join(dest, entry.name), relpath)
-        elif entry.is_file(follow_symlinks=False):
-            data = read_regular(entry.path)
+        if stat.S_ISDIR(st.st_mode):
+            if on_dir:
+                on_dir(relpath)
+            child_fd = open_dir(name, dir_fd=src_fd)
+            try:
+                pos += stage_tree(child_fd, os.path.join(dest, name), relpath, on_dir)
+            finally:
+                os.close(child_fd)
+        elif stat.S_ISREG(st.st_mode):
+            data = read_regular(name, dir_fd=src_fd)
             if data is None:
                 raise StageError(f'{relpath} vanished while staging')
-            write_new(os.path.join(dest, entry.name), data, mode=stat.S_IMODE(entry.stat(follow_symlinks=False).st_mode))
+            write_new(os.path.join(dest, name), data, mode=stat.S_IMODE(st.st_mode))
         else:
             raise StageError(f'refusing non-regular file in the staged source tree: {relpath}')
     return pos
 
 
-def stage_extension(source, ext_root, uuid):
-    """Stage `source` as ext_root/<uuid> (uuid already a single component), compile .mo and schemas there."""
+def stage_extension(src_fd, ext_root, uuid):
+    """Stage the source dir open as src_fd as ext_root/<uuid> (uuid already a single component),
+    compile .mo and schemas there."""
     dest = os.path.join(ext_root, uuid)
     if os.path.dirname(dest) != ext_root:
         raise StageError(f'staging dir {dest} is not directly under {ext_root}')
-    pos = stage_tree(source, dest)
+    pos = stage_tree(src_fd, dest)
     for relpath, data in pos:
         mo_dir = os.path.join(dest, os.path.dirname(relpath))
         os.makedirs(mo_dir, exist_ok=True)
@@ -286,32 +306,47 @@ def bwrap_argv(checkout, child, uid, env):
     return argv + ['/usr/bin/python3', '-I', '-B', '/src/tools/e2e/run.py', '--stage', 'pid1']
 
 
-def teardown(unit, proc, kill, log, bound=30):
+def teardown(unit, proc, forced, log, bound=30, runner=subprocess.run, clock=time.monotonic, sleep=time.sleep):
     """Wait (bounded) until the launcher (systemd-run) has exited and the unit is inactive/unknown.
 
-    With kill, SIGKILL the unit's cgroup by name on every round: the only thing the driver ever signals.
-    A kill that lands before systemd-run has registered the unit fails ("not loaded") and the launcher
-    can still start it, so neither that failure nor an inactive state counts until the launcher is done.
-    Returns (confirmed, state, rounds)."""
-    end = time.monotonic() + bound
-    rounds, last = 0, None
+    Each round checks first, then SIGKILLs the unit's cgroup by name (the only thing the driver ever signals)
+    when the run was forced, or when the launcher is gone but the unit is not: a transient unit outlives a
+    launcher that died. A kill that lands before systemd-run has registered the unit fails ("not loaded") and
+    the launcher can still start it, so an inactive state counts only once the launcher is done. Every
+    systemctl call is limited to the time left; its errors stay inside the loop. Returns
+    (confirmed, state, rounds), with the last error in `state` when unconfirmed."""
+    end = clock() + bound
+    rounds, last, error = 0, None, None
+
+    def left():
+        return max(0.5, min(10.0, end - clock()))
+
     while True:
         rounds += 1
-        if kill:
-            r = subprocess.run(['systemctl', '--user', 'kill', '--signal=SIGKILL', f'{unit}.service'],
-                               capture_output=True, text=True, timeout=15)
-            outcome = (r.returncode, r.stderr.strip())
-            if outcome != last:
-                log(f'teardown round {rounds}: systemctl --user kill --signal=SIGKILL {unit}.service '
-                    f'-> rc {r.returncode} {r.stderr.strip()}')
-                last = outcome
         launcher_done = proc is None or proc.poll() is not None
-        state = unit_state(unit)
-        if launcher_done and state in ('inactive', 'unknown'):
+        try:
+            state, error = unit_state(unit, timeout=left(), runner=runner), None
+        except (subprocess.SubprocessError, OSError) as e:
+            state, error = 'unqueried', f'is-active: {type(e).__name__}: {e}'
+        if launcher_done and error is None and state in ('inactive', 'unknown'):
             return True, state, rounds
-        if time.monotonic() >= end:
-            return False, f'{state}, launcher {"exited" if launcher_done else "still running"}', rounds
-        time.sleep(0.3)
+        if forced or launcher_done:
+            try:
+                r = runner(['systemctl', '--user', 'kill', '--signal=SIGKILL', f'{unit}.service'],
+                           capture_output=True, text=True, timeout=left())
+                outcome = (r.returncode, r.stderr.strip())
+            except (subprocess.SubprocessError, OSError) as e:
+                outcome = ('error', f'{type(e).__name__}: {e}')
+                error = f'kill: {outcome[1]}'
+            if outcome != last:
+                why = forced or f'launcher exited ({proc.returncode if proc else None}) but the unit is {state}'
+                log(f'teardown round {rounds} ({why}): systemctl --user kill --signal=SIGKILL {unit}.service '
+                    f'-> rc {outcome[0]} {outcome[1]}')
+                last = outcome
+        if clock() >= end:
+            return (False, f'{state}, launcher {"exited" if launcher_done else "still running"}'
+                    + (f', last error {error}' if error else ''), rounds)
+        sleep(0.3)
 
 
 def host_main(args):
@@ -327,7 +362,7 @@ def host_main(args):
     rows.add('self-test (scanner, attribution, rules, host I/O)', not failures,
              '; '.join(failures) or 'all synthetic cases ok')
     if failures:
-        return finish(rows, None, None, None, keep=True, log=log)
+        return finish(rows, None, None, keep=True, log=log)
 
     # Work dir: a fresh private child under the parent; only the child is staged, bound and removed.
     parent = os.path.realpath(args.workdir or tempfile.gettempdir())
@@ -339,8 +374,8 @@ def host_main(args):
     if bad:
         print(f'[e2e] refusing work parent {parent}: inside {bad[0]}', file=sys.stderr)
         return 2
-    child = tempfile.mkdtemp(prefix='vitals-e2e-', dir=parent)
-    child_st = os.lstat(child)
+    work = make_work_dir(parent)
+    child = work.path
     out = os.path.join(child, 'out')
     out_fd = None  # the output dir, pinned before anything runs in the sandbox
 
@@ -356,8 +391,9 @@ def host_main(args):
     try:
         for name in ('cache', 'config', 'data', 'home', 'out', 'services', 'state'):
             os.mkdir(os.path.join(child, name), 0o700)
-        out_fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
-        raw_meta = read_regular(os.path.join(source, 'metadata.json'))
+        out_fd = open_dir('out', dir_fd=work.fd)
+        src_fd = open_dir(source)  # the selected source tree, pinned for the whole walk
+        raw_meta = read_regular('metadata.json', dir_fd=src_fd)
         if raw_meta is None:
             raise StageError(f'no metadata.json in {source}')
         meta = json.loads(raw_meta)
@@ -369,7 +405,10 @@ def host_main(args):
             raise StageError('metadata uuid equals the probe uuid')
         ext_root = os.path.join(child, 'data', 'gnome-shell', 'extensions')
         os.makedirs(ext_root)
-        stage_extension(source, ext_root, uuid)
+        try:
+            stage_extension(src_fd, ext_root, uuid)
+        finally:
+            os.close(src_fd)
         probe_dest = os.path.join(ext_root, PROBE_UUID)
         os.mkdir(probe_dest)
         for name in ('metadata.json', 'extension.js'):
@@ -395,7 +434,7 @@ def host_main(args):
         rows.add('stage (zip file set, .mo, schemas --strict, probe)', True, f'uuid {uuid}, name {ext_name!r}')
     except Exception as e:  # noqa: BLE001
         rows.add('stage (zip file set, .mo, schemas --strict, probe)', False, f'{type(e).__name__}: {e}')
-        return finish(rows, child, child_st, out_fd, keep=True, log=log)
+        return finish(rows, work, out_fd, keep=True, log=log)
 
     write_report(out_fd, 'run-info.json', {'token': token, 'unit': unit, 'driver_pid': os.getpid()})
     log(f'output dir: {out}')
@@ -467,10 +506,14 @@ def host_main(args):
     finally:
         for signum in blocked:
             signal.signal(signum, signal.SIG_IGN)
-        kill = bool(forced) or proc is None or proc.poll() is None
-        if kill:
+        if not forced and (proc is None or proc.poll() is None):
+            forced = 'launcher not finished at teardown'
+        if forced:
             log(f'forced teardown: {forced}')
-        confirmed, ended, rounds = teardown(unit, proc, kill, log)
+        try:
+            confirmed, ended, rounds = teardown(unit, proc, forced, log)
+        except Exception as e:  # noqa: BLE001  (teardown handles systemctl errors; this is a last resort)
+            confirmed, ended, rounds = False, f'teardown raised {type(e).__name__}: {e}', 0
         run_exit = proc.returncode if proc is not None else None
         sandbox_log.close()
 
@@ -505,7 +548,7 @@ def host_main(args):
              f'found in {leaks}' if leaks else 'absent')
 
     evidence_rows(rows, out_fd, token, uuid, ext_name, home)
-    return finish(rows, child, child_st, out_fd, keep=args.keep, log=log)
+    return finish(rows, work, out_fd, keep=args.keep, log=log)
 
 
 def evidence_rows(rows, out_fd, token, uuid, ext_name, home):
@@ -581,30 +624,104 @@ def probe_ready(out_fd):
     return data is not None and b'"ev":"ready"' in data
 
 
-def finish(rows, child, child_st, out_fd, keep, log):
+class WorkDir:
+    """The fresh work dir: created relative to a pinned parent fd and itself held open by fd."""
+
+    def __init__(self, parent_fd, name, fd, path):
+        self.parent_fd, self.name, self.fd, self.path = parent_fd, name, fd, path
+        self.st = os.fstat(fd)
+
+    def same(self, st):
+        return stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (self.st.st_dev, self.st.st_ino)
+
+    def close(self):
+        os.close(self.fd)
+        os.close(self.parent_fd)
+
+
+def make_work_dir(parent):
+    """Atomic `mkdir` of a fresh 0700 child under the (realpath'd) parent, like mkdtemp, but relative to a
+    pinned parent fd, and opened at once without following links."""
+    parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    for _ in range(100):
+        name = f'vitals-e2e-{secrets.token_hex(4)}'
+        try:
+            os.mkdir(name, 0o700, dir_fd=parent_fd)
+            break
+        except FileExistsError:
+            continue
+    else:
+        raise FileExistsError(f'no free work dir name under {parent}')
+    return WorkDir(parent_fd, name, open_dir(name, dir_fd=parent_fd), os.path.join(parent, name))
+
+
+def empty_dir(fd):
+    """Delete everything inside the directory open as fd, never resolving a pathname: entries are examined
+    with lstat relative to fd, subdirectories opened O_DIRECTORY|O_NOFOLLOW relative to fd and checked against
+    that lstat, links and files unlinked (an unlink never follows)."""
+    for name in os.listdir(fd):
+        st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISDIR(st.st_mode):
+            sub = os.open(name, DIR_OPEN, dir_fd=fd)
+            try:
+                got = os.fstat(sub)
+                if (got.st_dev, got.st_ino) != (st.st_dev, st.st_ino):
+                    raise OSError(f'{name} was replaced while emptying')
+                empty_dir(sub)
+            finally:
+                os.close(sub)
+            os.rmdir(name, dir_fd=fd)
+        else:
+            os.unlink(name, dir_fd=fd)
+
+
+def remove_work_dir(work):
+    """Remove the work dir only as the tree pinned at creation. Its contents are deleted through the held fd,
+    so renames in a shared parent can't redirect the recursive part; the then-empty entry is removed by name
+    only while that name still has the recorded identity (rmdir can only take an empty directory).
+    Returns (removed, detail); anything uncertain retains the tree."""
+    try:
+        if not work.same(os.stat(work.name, dir_fd=work.parent_fd, follow_symlinks=False)):
+            return False, f'{work.path} no longer names the work dir created by this run; retained'
+        if not work.same(os.fstat(work.fd)):
+            return False, f'the held work dir fd changed identity; {work.path} retained'
+        empty_dir(work.fd)
+        if not work.same(os.stat(work.name, dir_fd=work.parent_fd, follow_symlinks=False)):
+            return False, f'emptied the work dir, but {work.path} was renamed meanwhile; the empty dir is left'
+        os.rmdir(work.name, dir_fd=work.parent_fd)
+        return True, f'removed work dir {work.path}'
+    except OSError as e:
+        return False, f'cleanup unconfirmed ({type(e).__name__}: {e}); {work.path} retained as far as not yet emptied'
+
+
+def finish(rows, work, out_fd, keep, log):
     width = max(len(r['name']) for r in rows.rows)
     print()
     for r in rows.rows:
         print(f"{'PASS' if r['ok'] else 'FAIL'}  {r['name']:<{width}}  {r['detail']}")
     ok = rows.all_ok()
     print(f"\n{'PASS' if ok else 'FAIL'}: {sum(r['ok'] for r in rows.rows)}/{len(rows.rows)} checks passed")
-    if child:
-        if ok and not keep:
-            st = os.lstat(child)
-            if stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (child_st.st_dev, child_st.st_ino):
-                shutil.rmtree(child)  # fd-based; never follows links inside the child
-                log(f'removed work dir {child}')
-            else:
-                log(f'work dir {child} changed identity; not removed')
-        elif out_fd is not None:
-            try:
-                write_report(out_fd, 'host-results.json', {'rows': rows.rows, 'ok': ok})
-            except OSError as e:
-                log(f'could not write host-results.json: {e}')
-            log(f'kept output dir: {os.path.join(child, "out")}')
+    code = 0 if ok else 1
+    if work and ok and not keep:
+        if out_fd is not None:
+            os.close(out_fd)
+            out_fd = None
+        removed, detail = remove_work_dir(work)
+        log(detail)
+        if not removed:
+            print(f'FAIL: work dir cleanup unconfirmed: {detail}')
+            code = 1
+    elif work and out_fd is not None:
+        try:
+            write_report(out_fd, 'host-results.json', {'rows': rows.rows, 'ok': ok})
+        except OSError as e:
+            log(f'could not write host-results.json: {e}')
+        log(f'kept output dir: {os.path.join(work.path, "out")}')
     if out_fd is not None:
         os.close(out_fd)
-    return 0 if ok else 1
+    if work:
+        work.close()
+    return code
 
 
 def host_self_test():
@@ -665,25 +782,219 @@ def host_self_test():
 
         src = os.path.join(tmp, 'src')
         os.makedirs(os.path.join(src, 'helpers'))
-        with open(os.path.join(src, 'extension.js'), 'w') as f:
-            f.write('//')
-        for link, kind in ((os.path.join(src, 'helpers', 'linked.js'), 'file'), (os.path.join(src, 'linkdir'), 'dir')):
-            os.symlink(target if kind == 'file' else tmp, link)
+        outside = os.path.join(tmp, 'outside-dir')
+        os.mkdir(outside)
+        with open(os.path.join(outside, 'secret.js'), 'w') as f:
+            f.write('outside')
+        for name, body in (('extension.js', '//'), ('helpers/notify.js', '// helper')):
+            with open(os.path.join(src, name), 'w') as f:
+                f.write(body)
+
+        def stage(dest, **kw):
+            src_fd = open_dir(src)
             try:
-                stage_tree(src, os.path.join(tmp, f'dest-{kind}'))
+                return stage_tree(src_fd, os.path.join(tmp, dest), **kw)
+            finally:
+                os.close(src_fd)
+
+        for link, kind in ((os.path.join(src, 'helpers', 'linked.js'), 'file'), (os.path.join(src, 'linkdir'), 'dir')):
+            os.symlink(target if kind == 'file' else outside, link)
+            try:
+                stage(f'dest-{kind}')
                 failures.append(f'stage: symlinked {kind} copied')
             except StageError:
                 pass
             os.unlink(link)
         os.mkfifo(os.path.join(src, 'fifo'))
         try:
-            stage_tree(src, os.path.join(tmp, 'dest-fifo'))
+            stage('dest-fifo')
             failures.append('stage: FIFO copied')
         except StageError:
             pass
         os.unlink(os.path.join(src, 'fifo'))
-        stage_tree(src, os.path.join(tmp, 'dest-ok'))
+
+        # A directory swapped for a symlink between its check and its open is refused, not followed.
+        def swap(relpath):
+            if relpath == 'helpers':
+                os.rename(os.path.join(src, 'helpers'), os.path.join(tmp, 'helpers-moved'))
+                os.symlink(outside, os.path.join(src, 'helpers'))
+        try:
+            stage('dest-race', on_dir=swap)
+            failures.append('stage: directory swapped for a symlink mid-walk was followed')
+        except StageError:
+            pass
+        expect(not os.path.exists(os.path.join(tmp, 'dest-race', 'helpers', 'secret.js')),
+               'stage: file from outside the source tree staged')
+        os.unlink(os.path.join(src, 'helpers'))
+        os.rename(os.path.join(tmp, 'helpers-moved'), os.path.join(src, 'helpers'))
+
+        # The root is pinned: replacing the source path after it was opened changes nothing.
+        src_fd = open_dir(src)
+        os.rename(src, os.path.join(tmp, 'src-moved'))
+        os.symlink(outside, src)
+        try:
+            stage_tree(src_fd, os.path.join(tmp, 'dest-pinned'))
+        finally:
+            os.close(src_fd)
+            os.unlink(src)
+            os.rename(os.path.join(tmp, 'src-moved'), src)
+        expect(os.path.isfile(os.path.join(tmp, 'dest-pinned', 'helpers', 'notify.js'))
+               and not os.path.exists(os.path.join(tmp, 'dest-pinned', 'secret.js')),
+               'stage: replaced source root followed instead of the pinned one')
+        stage('dest-ok')
         expect(os.path.isfile(os.path.join(tmp, 'dest-ok', 'extension.js')), 'stage: plain tree not staged')
+
+        failures += _teardown_self_test()
+        failures += _work_dir_self_test(tmp, outside)
+    return failures
+
+
+class _FakeProc:
+    def __init__(self, returncode, running_polls=0):
+        self.returncode, self._running = None, running_polls
+        self._final = returncode
+
+    def poll(self):
+        if self._running > 0:
+            self._running -= 1
+            return None
+        self.returncode = self._final
+        return self.returncode
+
+
+def _teardown_self_test():
+    """teardown() against a mocked systemctl: failed launcher with a surviving unit, already-collected unit,
+    control-command timeouts, and the registration race."""
+    failures = []
+    now = [0.0]
+
+    def clock():
+        return now[0]
+
+    def sleep(d):
+        now[0] += d
+
+    def runner_for(states, calls, raise_all=False):
+        def runner(argv, capture_output, text, timeout):
+            verb = argv[2]
+            calls.append((verb, timeout))
+            if timeout > max(0.5, 30 - now[0]) + 1e-9:
+                failures.append(f'teardown: {verb} timeout {timeout} exceeds the time left')
+            if raise_all:
+                now[0] += timeout
+                raise subprocess.TimeoutExpired(argv, timeout)
+            if verb == 'kill':
+                states['killed'] = True
+                return subprocess.CompletedProcess(argv, 0, '', '')
+            return subprocess.CompletedProcess(argv, 0, states['next'](states) + '\n', '')
+        return runner
+
+    def run(proc, forced, states, raise_all=False):
+        now[0] = 0.0
+        calls = []
+        try:
+            res = teardown('u', proc, forced, lambda m: None, runner=runner_for(states, calls, raise_all),
+                           clock=clock, sleep=sleep)
+        except Exception as e:  # noqa: BLE001
+            failures.append(f'teardown raised {type(e).__name__}: {e}')
+            res = (None, None, None)
+        return res, [v for v, _ in calls]
+
+    surviving = {'killed': False, 'next': lambda s: 'inactive' if s['killed'] else 'active'}
+    (ok, state, _), verbs = run(_FakeProc(-9), None, surviving)
+    if not (ok and verbs.count('kill') >= 1):
+        failures.append(f'teardown: launcher died (-9) with the unit active: confirmed {ok}, calls {verbs}')
+    collected = {'killed': False, 'next': lambda s: 'inactive'}
+    (ok, _, _), verbs = run(_FakeProc(-9), None, collected)
+    if not (ok and 'kill' not in verbs):
+        failures.append(f'teardown: failed launcher, unit already collected: confirmed {ok}, calls {verbs}')
+    (ok, _, _), verbs = run(_FakeProc(0), None, dict(collected))
+    if not (ok and verbs == ['is-active']):
+        failures.append(f'teardown: normal end: confirmed {ok}, calls {verbs}')
+    (ok, state, _), verbs = run(_FakeProc(None, running_polls=10**6), 'test', dict(collected), raise_all=True)
+    if ok is not False or 'TimeoutExpired' not in (state or '') or now[0] > 30 + 10.5:
+        failures.append(f'teardown: systemctl timeouts: confirmed {ok}, state {state!r}, took {now[0]}s')
+    race = {'killed': False, 'n': 0}
+
+    def race_next(s):  # unit unknown to systemd until the launcher registers it, then active until killed
+        s['n'] += 1
+        if s['n'] < 3:
+            s['killed'] = False
+            return 'inactive'
+        return 'inactive' if s['killed'] else 'active'
+    race['next'] = race_next
+    (ok, _, rounds), verbs = run(_FakeProc(1, running_polls=3), 'cancel', race)
+    if not (ok and rounds >= 4):
+        failures.append(f'teardown: registration race: confirmed {ok} after {rounds} rounds, calls {verbs}')
+    return failures
+
+
+def _work_dir_self_test(tmp, outside):
+    """remove_work_dir(): removes only the pinned tree, never follows links, retains on a replaced name."""
+    failures = []
+
+    def populate(work):
+        os.makedirs(os.path.join(work.path, 'out', 'deep'))
+        with open(os.path.join(work.path, 'out', 'deep', 'f'), 'w') as f:
+            f.write('x')
+        os.symlink(os.path.join(outside, 'secret.js'), os.path.join(work.path, 'out', 'link-file'))
+        os.symlink(outside, os.path.join(work.path, 'link-dir'))
+
+    parent = os.path.join(tmp, 'parent')
+    os.mkdir(parent)
+    work = make_work_dir(parent)
+    populate(work)
+    removed, detail = remove_work_dir(work)
+    work.close()
+    if not removed or os.path.exists(work.path) or not os.path.isfile(os.path.join(outside, 'secret.js')):
+        failures.append(f'work dir: plain removal: {removed} {detail}; outside intact '
+                        f'{os.path.isfile(os.path.join(outside, "secret.js"))}')
+
+    # The parent is reorganized: the recorded name now holds someone else's directory.
+    work = make_work_dir(parent)
+    populate(work)
+    os.rename(work.path, os.path.join(parent, 'moved-away'))
+    os.mkdir(work.path)
+    with open(os.path.join(work.path, 'theirs.txt'), 'w') as f:
+        f.write('keep')
+    removed, detail = remove_work_dir(work)
+    work.close()
+    if removed or not os.path.isfile(os.path.join(work.path, 'theirs.txt')) \
+            or not os.path.isfile(os.path.join(parent, 'moved-away', 'out', 'deep', 'f')):
+        failures.append(f'work dir: replaced name: removed {removed} ({detail}); replacement or original touched')
+
+    # Renamed right after the identity check (before any deletion), or after emptying: only the pinned
+    # tree is emptied; the directory now under the recorded name is never touched.
+    global empty_dir
+    real_empty = empty_dir
+    for when in ('before-emptying', 'after-emptying'):
+        work = make_work_dir(parent)
+        populate(work)
+        moved = os.path.join(parent, f'moved-{when}')
+
+        def swap():
+            os.rename(work.path, moved)
+            os.mkdir(work.path)
+            with open(os.path.join(work.path, 'theirs.txt'), 'w') as f:
+                f.write('keep')
+
+        def hooked(fd, when=when):
+            top = fd == work.fd  # empty_dir recurses through the global name; swap once, at the top level
+            if top and when == 'before-emptying':
+                swap()
+            real_empty(fd)
+            if top and when == 'after-emptying':
+                swap()
+        empty_dir = hooked
+        try:
+            removed, detail = remove_work_dir(work)
+        finally:
+            empty_dir = real_empty
+        work.close()
+        if removed or not os.path.isfile(os.path.join(work.path, 'theirs.txt')) or os.listdir(moved):
+            failures.append(f'work dir: renamed {when}: removed {removed} ({detail}); replacement '
+                            f'intact {os.path.isfile(os.path.join(work.path, "theirs.txt"))}, '
+                            f'pinned tree left {os.listdir(moved)}')
     return failures
 
 
