@@ -1,0 +1,18 @@
+#!/bin/bash
+# Test stub: simulates another program changing the install target after install.sh's ownership check.
+# Fires only when install.sh validates its own staging dir (.<uuid>.stage.*), which happens after that check.
+#   TEST_RACE=empty    an empty dir appears at TEST_TARGET
+#   TEST_RACE=foreign  TEST_TARGET is replaced by a foreign copy (metadata from TEST_FOREIGN_META)
+here=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=${PATH//"$here:"/} command -v glib-compile-schemas) || { echo 'stub: no real glib-compile-schemas' >&2; exit 127; }
+if [[ -n ${TEST_RACE:-} && ${1:-} == --strict && ${2:-} == */.*.stage.*/schemas ]]; then
+    case $TEST_RACE in
+        empty) mkdir -- "$TEST_TARGET" ;;
+        foreign)
+            rm -rf -- "$TEST_TARGET"
+            mkdir -- "$TEST_TARGET"
+            cp -- "$TEST_FOREIGN_META" "$TEST_TARGET/metadata.json"
+            echo foreign >"$TEST_TARGET/extension.js" ;;
+    esac
+fi
+exec "$real" "$@"

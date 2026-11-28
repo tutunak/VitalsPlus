@@ -1,0 +1,5 @@
+#!/bin/bash
+# Test stub: runs the real gjs with patch.js first, which injects the TEST_FAULT settings faults.
+here=$(cd "$(dirname "$0")" && pwd)
+real=$(PATH=${PATH//"$here:"/} command -v gjs) || { echo 'stub: no real gjs' >&2; exit 127; }
+exec "$real" -m "$here/patch.js" "$@"

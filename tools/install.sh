@@ -8,6 +8,8 @@ ORIGINAL_UUID='Vitals@CoreCoding.com'
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 SCRIPT=$(basename "${BASH_SOURCE[0]}")
+# Command substitution drops trailing newlines: make sure ROOT really is this script's checkout.
+[[ $ROOT/tools/$SCRIPT -ef ${BASH_SOURCE[0]} ]] || { echo "error: cannot resolve the checkout of ${BASH_SOURCE[0]}" >&2; exit 1; }
 
 EXT_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
 DRY_RUN=0
@@ -37,8 +39,11 @@ Install:
      Also refuses if org.gnome.shell allow-extension-installation is off (the Shell then ignores
      the user extensions dir, so the fork would never load).
   3. Unpacks into a staging dir inside the extensions dir, validates it, then publishes with
-     one rename (mv --exchange when an older copy of the fork exists, a plain rename
-     otherwise) and only then deletes the old copy. No 'gnome-extensions install --force':
+     one rename: mv --exchange when an older copy of the fork exists, else a no-replace
+     rename (renameat2 RENAME_NOREPLACE), which fails if anything appeared at the target in
+     the meantime. After an exchange the displaced copy is checked again (uuid and url) and
+     deleted only if it is this fork; otherwise it is exchanged back (or, if that fails, left
+     where it is and named) and nothing else changes. No 'gnome-extensions install --force':
      it deletes the existing folder first.
   4. Switches the selection in ONE gsettings transaction on org.gnome.shell: the fork is
      added to enabled-extensions and removed from disabled-extensions, the original the
@@ -72,7 +77,8 @@ cannot detect an edit made by another app (e.g. Extensions) between the script's
 the two lists and its apply; the stale lists would overwrite that edit. Do not toggle other
 extensions while this script runs.
 
-Refuses to run as root. Needs: zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock.
+Refuses to run as root, and refuses an extensions dir (or a resolved system extensions dir)
+whose path contains a newline. Needs: zip unzip msgfmt glib-compile-schemas gsettings gjs python3 flock.
 EOF
 }
 
@@ -103,10 +109,14 @@ trap cleanup EXIT
 PY=$(cat <<'PYEOF'
 import json, sys
 
+def no_constant(name):
+    # GJS JSON.parse (what the Shell uses) rejects these; Python accepts them by default.
+    raise ValueError('%s is not valid JSON' % name)
+
 def load(path):
     try:
         with open(path, encoding='utf-8') as f:
-            data = json.load(f)
+            data = json.load(f, parse_constant=no_constant)
     except (OSError, ValueError) as e:
         sys.stderr.write('%s: %s\n' % (path, e))
         sys.exit(1)
@@ -154,6 +164,29 @@ else:
 PYEOF
 )
 pyjson() { python3 -I -c "$PY" "$@"; }
+
+# rename_noreplace SRC DST: renameat2(RENAME_NOREPLACE). Unlike rename(2), it fails if DST exists in any
+# form, even as an empty directory. No fallback: on a filesystem without RENAME_NOREPLACE it fails.
+RENAME_PY=$(cat <<'PYEOF'
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+AT_FDCWD, RENAME_NOREPLACE = -100, 1
+src, dst = (os.fsencode(a) for a in sys.argv[1:3])
+if libc.renameat2(AT_FDCWD, src, AT_FDCWD, dst, RENAME_NOREPLACE) != 0:
+    e = ctypes.get_errno()
+    sys.exit('rename %s -> %s: %s' % (sys.argv[1], sys.argv[2], os.strerror(e)))
+PYEOF
+)
+rename_noreplace() { python3 -I -c "$RENAME_PY" "$1" "$2"; }
+
+# canon PATH: realpath -m, NUL-delimited so a trailing newline survives; refuses a path with a newline.
+canon() {
+    local p
+    [[ $1 != *$'\n'* ]] || return 1
+    IFS= read -r -d '' p < <(realpath -m -z -- "$1") || return 1
+    [[ -n $p && $p != *$'\n'* ]] || return 1
+    printf '%s' "$p"
+}
 
 # --- settings helper (gjs): one delay()/apply() transaction on org.gnome.shell -----------------
 SWITCH_JS=$(cat <<'JSEOF'
@@ -323,7 +356,8 @@ for cmd in "${NEEDED[@]}"; do
     command -v "$cmd" >/dev/null 2>&1 || die "missing command: $cmd"
 done
 
-EXT_DIR=$(realpath -m -- "$EXT_DIR")
+# canon prints no trailing newline, so this command substitution loses nothing.
+EXT_DIR=$(canon "$EXT_DIR") || die 'the extensions dir path contains a newline (or cannot be resolved); refusing'
 TMPD=$(mktemp -d "${TMPDIR:-/tmp}/vitals-fork-install.XXXXXX")
 
 # --- identity of this fork, from ./metadata.json ------------------------------------------------
@@ -353,11 +387,14 @@ build_zip() {
         shopt -s nullglob
         for e in *; do   # `*` skips dotfiles, as in the workflow's `zip -r *`
             case $e in
-                README.md|AGENTS.md|howtouse.gif|tools|vitals.zip) continue ;;
+                README.md|AGENTS.md|howtouse.gif|tools|*.zip) continue ;;
             esac
             cp -a -- "$e" "$src/"
         done
     )
+    # Build output from an earlier --pack-only into a dir inside the checkout (e.g. dist/) is not payload.
+    find "$src" -name '*.shell-extension.zip' -type f -delete
+    find "$src" -mindepth 1 -type d -empty -delete
     # A symlink in the payload could make the compile steps below write outside the temp tree.
     local link
     link=$(find "$src" -type l -print -quit)
@@ -393,16 +430,19 @@ pyjson_stdin() {
 }
 
 # --- helpers on installed copies ----------------------------------------------------------------
-# Prints each system extensions dir NUL-terminated (a path may contain a newline). Split on ':' only:
-# no glob expansion, and -d '' so a newline inside a path does not end the read.
-system_ext_dirs() {
+# Fills SYS_EXT_DIRS with each resolved system extensions dir. Split on ':' only: no glob expansion, and
+# -d '' so a newline inside an entry does not end the read. Runs in the main shell, so die stops the script
+# (a refusal inside a process substitution would only drop the entry).
+SYS_EXT_DIRS=()
+load_system_ext_dirs() {
     local d dirs
     IFS=: read -r -d '' -a dirs < <(printf '%s' "${XDG_DATA_DIRS:-/usr/local/share:/usr/share}") || true
     for d in "${dirs[@]}"; do
         [[ -n $d ]] || continue
-        d=$(realpath -m -- "$d/gnome-shell/extensions")
+        d=$(canon "$d/gnome-shell/extensions") \
+            || die "a system extensions dir from XDG_DATA_DIRS has a newline in its (resolved) path; refusing"
         [[ $d == "$EXT_DIR" ]] && continue
-        printf '%s\0' "$d"
+        SYS_EXT_DIRS+=("$d")
     done
 }
 
@@ -425,20 +465,20 @@ check_fork_owned_everywhere() {
     if [[ -e $EXT_DIR/$UUID ]]; then
         is_this_fork "$EXT_DIR/$UUID" || die "$EXT_DIR/$UUID is not this fork (uuid and url differ); not touching the selection"
     fi
-    while IFS= read -r -d '' d; do
+    for d in "${SYS_EXT_DIRS[@]}"; do
         if [[ -e $d/$UUID ]]; then
             is_this_fork "$d/$UUID" || die "$d/$UUID is not this fork (uuid and url differ); not touching the selection"
         fi
-    done < <(system_ext_dirs)
+    done
 }
 
 # The copy of a uuid the Shell would load: user dir first, a system dir only if there is no user copy.
 find_loaded_copy() {
     local uuid=$1 d
     if ((USER_DIR_ACTIVE)) && [[ -d $EXT_DIR/$uuid ]]; then printf '%s\n' "$EXT_DIR/$uuid"; return 0; fi
-    while IFS= read -r -d '' d; do
+    for d in "${SYS_EXT_DIRS[@]}"; do
         if [[ -d $d/$uuid ]]; then printf '%s\n' "$d/$uuid"; return 0; fi
-    done < <(system_ext_dirs)
+    done
     return 1
 }
 
@@ -494,6 +534,8 @@ if [[ -n $PACK_ONLY ]]; then
     exit 0
 fi
 
+load_system_ext_dirs
+
 # --- restore original ---------------------------------------------------------------------------
 if ((RESTORE)); then
     ((DRY_RUN)) || take_lock
@@ -542,19 +584,21 @@ TARGET="$EXT_DIR/$UUID"
 if [[ -L $TARGET ]]; then
     die "$TARGET is a symlink; remove it yourself first"
 fi
+TARGET_EXISTS=0
 if [[ -e $TARGET ]]; then
     [[ -d $TARGET ]] || die "$TARGET exists and is not a directory"
     is_this_fork "$TARGET" || die "$TARGET exists but is not this fork (uuid and url differ); not touching it"
+    TARGET_EXISTS=1
 fi
-while IFS= read -r -d '' d; do
+for d in "${SYS_EXT_DIRS[@]}"; do
     if [[ -e $d/$UUID ]]; then
         is_this_fork "$d/$UUID" || die "$d/$UUID would be shadowed but is not this fork; not touching anything"
     fi
-done < <(system_ext_dirs)
+done
 
 gsettings_switch check   # keys writable? (reads only)
 
-if [[ -e $TARGET ]]; then
+if ((TARGET_EXISTS)); then
     mv_help=$(mv --help 2>&1) || true
     [[ $mv_help == *--exchange* ]] || die 'this mv has no --exchange; cannot replace the old copy atomically'
 fi
@@ -571,11 +615,12 @@ if ((DRY_RUN)); then
     run unzip -q "$TMPD/bundle.zip" -d "$STAGE_DISPLAY"
     run chmod 755 "$STAGE_DISPLAY"
     run glib-compile-schemas --strict "$STAGE_DISPLAY/schemas"
-    if [[ -e $TARGET ]]; then
+    if ((TARGET_EXISTS)); then
         run mv -T --exchange -- "$STAGE_DISPLAY" "$TARGET"
+        info "# then, only if $STAGE_DISPLAY (the displaced copy) is this fork (uuid + url); else exchange back and stop:"
         run rm -rf -- "$STAGE_DISPLAY"
     else
-        run mv -T -- "$STAGE_DISPLAY" "$TARGET"
+        run rename_noreplace "$STAGE_DISPLAY" "$TARGET"
     fi
     info '+ gsettings transaction on org.gnome.shell (delay/apply, read back):'
     gsettings_switch switch plan
@@ -597,17 +642,26 @@ chmod 755 "$STAGE"
 unzip -q "$TMPD/bundle.zip" -d "$STAGE"
 validate_bundle_dir "$STAGE"
 
-# Publish with one rename; the old copy is deleted only afterwards (by the exit trap, in STAGE).
-if [[ -e $TARGET ]]; then
+# Publish with one rename. The mode follows the ownership check above: whatever appeared at TARGET since
+# then must not be replaced (first install) or deleted (reinstall).
+if ((TARGET_EXISTS)); then
     mv -T --exchange -- "$STAGE" "$TARGET" || die "could not exchange $STAGE and $TARGET; previous copy untouched"
-else
-    mv -T -- "$STAGE" "$TARGET" || die "could not move $STAGE to $TARGET"
-fi
-info "installed $TARGET"
-if [[ -d $STAGE ]]; then
+    # STAGE now holds the displaced copy. Delete it only if it still is this fork.
+    if [[ -L $STAGE || ! -d $STAGE ]] || ! is_this_fork "$STAGE"; then
+        if mv -T --exchange -- "$STAGE" "$TARGET"; then
+            die "$TARGET was replaced by something that is not this fork while installing; put it back, nothing else changed"
+        fi
+        displaced=$STAGE
+        STAGE=''   # never delete it
+        die "$TARGET was replaced by something that is not this fork while installing, and exchanging it back failed: it is now at $displaced; $TARGET holds the new fork copy; settings unchanged"
+    fi
     rm -rf -- "$STAGE"
+else
+    rename_noreplace "$STAGE" "$TARGET" \
+        || die "could not move $STAGE to $TARGET (did something appear at $TARGET?); nothing replaced, settings unchanged"
 fi
 STAGE=''
+info "installed $TARGET"
 
 gsettings_switch switch
 hint switch
