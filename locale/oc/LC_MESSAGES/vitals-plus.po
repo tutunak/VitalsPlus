@@ -107,23 +107,14 @@ msgid "About"
 msgstr "A prepaus"
 
 #: prefs.ui:367
-#, fuzzy
-#| msgid ""
-#| "Feature requests or bugs? Please visit <a "
-#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
-#| "warranty, expressed or implied. <a "
-#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
-#| "useful."
 msgid ""
+"Vitals Plus by <a href=\"https://github.com/tutunak\">Dmitrii Kotov "
+"(tutunak)</a>, based on <a "
+"href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
 "Feature requests or bugs? Please visit <a "
-"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
-"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
-"No warranty, expressed or implied."
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. No "
+"warranty, expressed or implied."
 msgstr ""
-"Demanda de foncionalitat o bug ? Consultatz <a href=\"https://github.com/"
-"corecoding/Vitals/issues\">GitHub</a>. Cap de garantida, exprimida o "
-"implicita. <a href=\"https://corecoding.com/donate.php\">Donar</a> se "
-"trobatz aquò util."
 
 #: prefs.ui:394
 msgid "Sensors"

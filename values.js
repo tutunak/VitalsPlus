@@ -1,5 +1,6 @@
 /*
   Copyright (c) 2018, Chris Monahan <chris@corecoding.com>
+  Copyright (c) 2026, Dmitrii Kotov (tutunak)
 
   Redistribution and use in source and binary forms, with or without
   modification, are permitted provided that the following conditions are met:

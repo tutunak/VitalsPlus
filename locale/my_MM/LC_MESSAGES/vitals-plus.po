@@ -120,22 +120,14 @@ msgid "About"
 msgstr "အကြောင်း"
 
 #: prefs.ui:394
-#, fuzzy
-#| msgid ""
-#| "Feature requests or bugs? Please visit <a "
-#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
-#| "warranty, expressed or implied. <a "
-#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
-#| "useful."
 msgid ""
+"Vitals Plus by <a href=\"https://github.com/tutunak\">Dmitrii Kotov "
+"(tutunak)</a>, based on <a "
+"href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
 "Feature requests or bugs? Please visit <a "
-"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
-"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
-"No warranty, expressed or implied."
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. No "
+"warranty, expressed or implied."
 msgstr ""
-"လိုချင်တဲ့စွမ်းရည်များ သို့ ပြစ်ချက်များ ပြောပြလိုလျှင်<a href=\"https://github.com/"
-"corecoding/Vitals/issues\">GitHub</a>သို့လာခဲ့ပါ။ <a href=\"https://"
-"corecoding.com/donate.php\">လှူဒါန်းလိုပါက </a>"
 
 #: prefs.ui:421
 msgid "Sensors"

@@ -1,5 +1,6 @@
 /*
   Copyright (c) 2018, Chris Monahan <chris@corecoding.com>
+  Copyright (c) 2026, Dmitrii Kotov (tutunak)
 
   Redistribution and use in source and binary forms, with or without
   modification, are permitted provided that the following conditions are met:
@@ -50,6 +51,8 @@ export const Sensors = GObject.registerClass({
 
         this._last_processor = { 'core': {}, 'speed': [] };
 
+        this._publicIpLookup = 0;
+
         this._settingChangedSignals = [];
         this._addSettingChangedSignal('show-gpu', this._reconfigureNvidiaSmiProcess.bind(this));
         this._addSettingChangedSignal('update-time', this._reconfigureNvidiaSmiProcess.bind(this));
@@ -85,28 +88,26 @@ export const Sensors = GObject.registerClass({
     }
 
     _refreshIPAddress(callback) {
-        const provider = this._settings.get_int('network-public-ip-provider');
-        let url;
-        if (provider === 1)
-            url = 'https://api.myip.com';
-        else if (provider === 2)
-            url = 'https://api.ipify.org?format=json';
-        else
-            url = 'https://ipv4.corecoding.com';
+        // 1 is MyIP.com; 0 (a removed service) and any other value mean ipify
+        const provider = this._settings.get_int('network-public-ip-provider') === 1 ? 1 : 2;
+        const url = provider === 1 ? 'https://api.myip.com' : 'https://api.ipify.org?format=json';
+
+        // only the latest lookup may report, and only for the provider still selected: a slow MyIP.com
+        // answer that arrives after a switch to ipify would otherwise install its flag over the ipify result
+        const lookup = ++this._publicIpLookup;
 
         new FileModule.File(url).read().then(contents => {
+            if (lookup !== this._publicIpLookup)
+                return;
+            if (provider !== (this._settings.get_int('network-public-ip-provider') === 1 ? 1 : 2))
+                return;
+
             let obj = JSON.parse(contents);
             let cc = '';
-            let ip = '';
+            let ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
             if (provider === 1) {
                 cc = (obj && typeof obj['cc'] === 'string') ? obj['cc'].trim().toLowerCase() : '';
                 if (cc === 'xx') cc = ''; // MyIP.com uses XX when country is unknown; not a real flag
-                ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
-            } else if (provider === 2) {
-                ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
-            } else {
-                cc = (obj && typeof obj['countryCode'] === 'string') ? obj['countryCode'].trim().toLowerCase() : '';
-                ip = (obj && typeof obj['IPv4'] === 'string') ? obj['IPv4'].trim() : '';
             }
             const showFlag = this._settings.get_boolean('network-public-ip-show-flag');
             let typeOut = (showFlag && /^[a-z]{2}$/.test(cc)) ? ('network-' + cc) : 'network';
