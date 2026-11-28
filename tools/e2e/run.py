@@ -138,37 +138,113 @@ def dconf_leaks(paths):
     return leaks
 
 
-def stage_extension(source, dest):
-    """Copy the release zip's file set from `source` into `dest`, compile .mo and schemas there."""
-    def ignore(directory, names):
-        rel = os.path.relpath(directory, source)
-        skipped = {n for n in names if n.startswith('.') or n == '__pycache__'}
-        if rel.split(os.sep)[0] == 'locale':
-            skipped |= {n for n in names if n.endswith('.po') or n == 'vitals.pot'}
-        if rel == 'schemas':
-            skipped.add('gschemas.compiled')
-        return skipped
+class StageError(Exception):
+    pass
 
-    os.makedirs(dest)
-    for name in sorted(os.listdir(source)):
-        if name.startswith('.') or name in ZIP_EXCLUDE_TOP:
+
+class EvidenceError(Exception):
+    pass
+
+
+EVIDENCE_MAX = 64 * 1024 * 1024
+NOFOLLOW_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+EXCL_WRITE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def checked_component(value, what):
+    """A metadata value used as a directory name must be exactly one path component."""
+    if not isinstance(value, str) or value in ('', '.', '..') or '/' in value or '\0' in value:
+        raise StageError(f'{what} {value!r} is not a single path component')
+    return value
+
+
+def read_regular(path, dir_fd=None, limit=EVIDENCE_MAX):
+    """Bytes of a regular file, opened without following a symlink and without blocking on a FIFO.
+    None when absent; EvidenceError for a link, a non-regular file or one over `limit` bytes."""
+    try:
+        fd = os.open(path, NOFOLLOW_READ, dir_fd=dir_fd)
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise EvidenceError(f'{path}: refused ({e.strerror})') from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise EvidenceError(f'{path}: not a regular file')
+        chunks, total = [], 0
+        while chunk := os.read(fd, 1 << 20):
+            total += len(chunk)
+            if total > limit:
+                raise EvidenceError(f'{path}: larger than {limit} bytes')
+            chunks.append(chunk)
+        return b''.join(chunks)
+    finally:
+        os.close(fd)
+
+
+def write_new(path, data, dir_fd=None, mode=0o644):
+    """Create a new file (never through an existing name or link) and write `data` (bytes)."""
+    fd = os.open(path, EXCL_WRITE, mode, dir_fd=dir_fd)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(data)
+
+
+def write_report(dir_fd, name, obj):
+    """JSON report in the pinned dir: created exclusively under a random name, then renamed onto `name`
+    (a rename replaces a link or file there; it never writes through it)."""
+    tmp = f'.{name}.{secrets.token_hex(8)}.tmp'
+    write_new(tmp, json.dumps(obj, indent=1).encode(), dir_fd=dir_fd)
+    os.rename(tmp, name, src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+
+
+def stage_tree(source, dest, rel=''):
+    """Copy the release zip's file set from `source` into the new dir `dest`. Symlinks and non-regular
+    files anywhere in the staged set are refused, so nothing outside the source tree can be copied in.
+    Returns [(rel path of a vitals.po, its bytes)] for msgfmt."""
+    os.mkdir(dest, 0o755)
+    pos = []
+    with os.scandir(source) as it:
+        entries = sorted(it, key=lambda e: e.name)
+    for entry in entries:
+        relpath = os.path.join(rel, entry.name)
+        top = rel.split(os.sep)[0] if rel else entry.name
+        if entry.name.startswith('.') or entry.name == '__pycache__' or (not rel and entry.name in ZIP_EXCLUDE_TOP):
             continue
-        src = os.path.join(source, name)
-        if os.path.isdir(src):
-            shutil.copytree(src, os.path.join(dest, name), ignore=ignore, symlinks=False)
+        if entry.is_symlink():
+            raise StageError(f'refusing symlink in the staged source tree: {relpath}')
+        if top == 'locale' and (entry.name.endswith('.po') or entry.name == 'vitals.pot'):
+            if entry.name == 'vitals.po' and entry.is_file(follow_symlinks=False):
+                pos.append((relpath, read_regular(entry.path)))
+            continue
+        if relpath == os.path.join('schemas', 'gschemas.compiled'):
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            pos += stage_tree(entry.path, os.path.join(dest, entry.name), relpath)
+        elif entry.is_file(follow_symlinks=False):
+            data = read_regular(entry.path)
+            if data is None:
+                raise StageError(f'{relpath} vanished while staging')
+            write_new(os.path.join(dest, entry.name), data, mode=stat.S_IMODE(entry.stat(follow_symlinks=False).st_mode))
         else:
-            shutil.copy2(src, os.path.join(dest, name))
+            raise StageError(f'refusing non-regular file in the staged source tree: {relpath}')
+    return pos
 
-    locale = os.path.join(source, 'locale')
-    for lang in sorted(os.listdir(locale)) if os.path.isdir(locale) else []:
-        po = os.path.join(locale, lang, 'LC_MESSAGES', 'vitals.po')
-        if os.path.isfile(po):
-            mo_dir = os.path.join(dest, 'locale', lang, 'LC_MESSAGES')
-            os.makedirs(mo_dir, exist_ok=True)
-            subprocess.run(['msgfmt', po, '-o', os.path.join(mo_dir, 'vitals.mo')], check=True,
-                           capture_output=True, timeout=60)
+
+def stage_extension(source, ext_root, uuid):
+    """Stage `source` as ext_root/<uuid> (uuid already a single component), compile .mo and schemas there."""
+    dest = os.path.join(ext_root, uuid)
+    if os.path.dirname(dest) != ext_root:
+        raise StageError(f'staging dir {dest} is not directly under {ext_root}')
+    pos = stage_tree(source, dest)
+    for relpath, data in pos:
+        mo_dir = os.path.join(dest, os.path.dirname(relpath))
+        os.makedirs(mo_dir, exist_ok=True)
+        # msgfmt reads the already-checked bytes from stdin, never the source path
+        subprocess.run(['msgfmt', '-o', os.path.join(mo_dir, 'vitals.mo'), '-'], input=data, check=True,
+                       capture_output=True, timeout=60)
     subprocess.run(['glib-compile-schemas', '--strict', os.path.join(dest, 'schemas')], check=True,
                    capture_output=True, text=True, timeout=60)
+    if os.path.realpath(os.path.dirname(dest)) != os.path.realpath(ext_root):
+        raise StageError(f'staging dir {dest} resolved outside {ext_root}')
 
 
 def bus_config(kind, listen, servicedir):
@@ -210,20 +286,32 @@ def bwrap_argv(checkout, child, uid, env):
     return argv + ['/usr/bin/python3', '-I', '-B', '/src/tools/e2e/run.py', '--stage', 'pid1']
 
 
-def force_teardown(unit, log):
-    """The only thing the driver ever signals: its own transient unit, by name."""
-    r = subprocess.run(['systemctl', '--user', 'kill', '--signal=SIGKILL', f'{unit}.service'],
-                       capture_output=True, text=True, timeout=15)
-    log(f'systemctl --user kill --signal=SIGKILL {unit}.service -> rc {r.returncode} {r.stderr.strip()}')
+def teardown(unit, proc, kill, log, bound=30):
+    """Wait (bounded) until the launcher (systemd-run) has exited and the unit is inactive/unknown.
 
-
-def wait_unit_ended(unit, timeout):
-    end = time.monotonic() + timeout
-    state = unit_state(unit)
-    while state not in ('inactive', 'unknown') and time.monotonic() < end:
-        time.sleep(0.2)
+    With kill, SIGKILL the unit's cgroup by name on every round: the only thing the driver ever signals.
+    A kill that lands before systemd-run has registered the unit fails ("not loaded") and the launcher
+    can still start it, so neither that failure nor an inactive state counts until the launcher is done.
+    Returns (confirmed, state, rounds)."""
+    end = time.monotonic() + bound
+    rounds, last = 0, None
+    while True:
+        rounds += 1
+        if kill:
+            r = subprocess.run(['systemctl', '--user', 'kill', '--signal=SIGKILL', f'{unit}.service'],
+                               capture_output=True, text=True, timeout=15)
+            outcome = (r.returncode, r.stderr.strip())
+            if outcome != last:
+                log(f'teardown round {rounds}: systemctl --user kill --signal=SIGKILL {unit}.service '
+                    f'-> rc {r.returncode} {r.stderr.strip()}')
+                last = outcome
+        launcher_done = proc is None or proc.poll() is not None
         state = unit_state(unit)
-    return state
+        if launcher_done and state in ('inactive', 'unknown'):
+            return True, state, rounds
+        if time.monotonic() >= end:
+            return False, f'{state}, launcher {"exited" if launcher_done else "still running"}', rounds
+        time.sleep(0.3)
 
 
 def host_main(args):
@@ -235,10 +323,11 @@ def host_main(args):
     def log(msg):
         print(f'[e2e] {msg}', flush=True)
 
-    failures = checks.self_test()
-    rows.add('self-test (scanner, attribution, rules)', not failures, '; '.join(failures) or 'all synthetic cases ok')
+    failures = checks.self_test() + host_self_test()
+    rows.add('self-test (scanner, attribution, rules, host I/O)', not failures,
+             '; '.join(failures) or 'all synthetic cases ok')
     if failures:
-        return finish(rows, None, None, keep=True, log=log)
+        return finish(rows, None, None, None, keep=True, log=log)
 
     # Work dir: a fresh private child under the parent; only the child is staged, bound and removed.
     parent = os.path.realpath(args.workdir or tempfile.gettempdir())
@@ -253,6 +342,7 @@ def host_main(args):
     child = tempfile.mkdtemp(prefix='vitals-e2e-', dir=parent)
     child_st = os.lstat(child)
     out = os.path.join(child, 'out')
+    out_fd = None  # the output dir, pinned before anything runs in the sandbox
 
     dconf_paths = sorted({os.path.join(home, '.config', 'dconf', 'user'),
                           os.path.join(os.path.realpath(os.environ.get('XDG_CONFIG_HOME') or
@@ -266,15 +356,24 @@ def host_main(args):
     try:
         for name in ('cache', 'config', 'data', 'home', 'out', 'services', 'state'):
             os.mkdir(os.path.join(child, name), 0o700)
-        with open(os.path.join(source, 'metadata.json')) as f:
-            meta = json.load(f)
-        uuid, ext_name, schema_id = meta['uuid'], meta['name'], meta['settings-schema']
+        out_fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        raw_meta = read_regular(os.path.join(source, 'metadata.json'))
+        if raw_meta is None:
+            raise StageError(f'no metadata.json in {source}')
+        meta = json.loads(raw_meta)
+        uuid = checked_component(meta.get('uuid'), 'metadata uuid')
+        ext_name, schema_id = meta.get('name'), meta.get('settings-schema')
+        if not (isinstance(ext_name, str) and ext_name and isinstance(schema_id, str) and schema_id):
+            raise StageError('metadata name / settings-schema missing or not strings')
+        if uuid == PROBE_UUID:
+            raise StageError('metadata uuid equals the probe uuid')
         ext_root = os.path.join(child, 'data', 'gnome-shell', 'extensions')
-        stage_extension(source, os.path.join(ext_root, uuid))
+        os.makedirs(ext_root)
+        stage_extension(source, ext_root, uuid)
         probe_dest = os.path.join(ext_root, PROBE_UUID)
-        os.makedirs(probe_dest)
+        os.mkdir(probe_dest)
         for name in ('metadata.json', 'extension.js'):
-            shutil.copy2(os.path.join(HERE, 'probe', name), probe_dest)
+            write_new(os.path.join(probe_dest, name), read_regular(os.path.join(HERE, 'probe', name)))
         with open(os.path.join(child, 'system.conf'), 'w') as f:
             f.write(bus_config('system', SYSTEM_BUS, None))
         with open(os.path.join(child, 'session.conf'), 'w') as f:
@@ -296,9 +395,9 @@ def host_main(args):
         rows.add('stage (zip file set, .mo, schemas --strict, probe)', True, f'uuid {uuid}, name {ext_name!r}')
     except Exception as e:  # noqa: BLE001
         rows.add('stage (zip file set, .mo, schemas --strict, probe)', False, f'{type(e).__name__}: {e}')
-        return finish(rows, child, child_st, keep=True, log=log)
+        return finish(rows, child, child_st, out_fd, keep=True, log=log)
 
-    write_json_atomic(os.path.join(out, 'run-info.json'), {'token': token, 'unit': unit, 'driver_pid': os.getpid()})
+    write_report(out_fd, 'run-info.json', {'token': token, 'unit': unit, 'driver_pid': os.getpid()})
     log(f'output dir: {out}')
     log(f'unit: {unit}.service')
 
@@ -317,6 +416,9 @@ def host_main(args):
     cmd = ['systemd-run', '--user', f'--unit={unit}', '--collect', '--pipe', '--wait',
            '-p', 'KillMode=control-group', '-p', f'RuntimeMaxSec={args.runtime_max}', '-p', 'TimeoutStopSec=5',
            f'--setenv=VITALS_E2E_MARKER={token}', '--'] + bwrap_argv(checkout, child, uid, env)
+    if args.debug_delay_launch:
+        # Test mode: systemd-run (exec'd, same pid) registers the unit only after the delay.
+        cmd = ['/bin/sh', '-c', 'sleep "$0"; exec "$@"', str(args.debug_delay_launch)] + cmd
 
     def on_signal(signum, frame):
         raise Interrupted(signal.Signals(signum).name)
@@ -324,16 +426,25 @@ def host_main(args):
     for signum in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(signum, on_signal)
 
-    probe_path = os.path.join(out, 'probe.jsonl')
     mid_scan = None
     forced = None
     proc = None
-    sandbox_log = open(os.path.join(out, 'sandbox.log'), 'wb')
+    blocked = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+    sandbox_log = os.fdopen(os.open('sandbox.log', EXCL_WRITE, 0o600, dir_fd=out_fd), 'wb')
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=sandbox_log, stderr=subprocess.STDOUT,
-                                start_new_session=True, close_fds=True)
+        # No signal may land between fork and the assignment, or the launcher's handle would be lost;
+        # a pending one is delivered right after the unblock, with `proc` set.
+        signal.pthread_sigmask(signal.SIG_BLOCK, blocked)
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=sandbox_log, stderr=subprocess.STDOUT,
+                                    start_new_session=True, close_fds=True,
+                                    preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_UNBLOCK, blocked))
+        finally:
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, blocked)
         if args.debug_print_pid:
             log(f'systemd-run pid {proc.pid}')
+        if args.debug_cancel_after_popen:
+            raise Interrupted('debug: cancelled right after starting systemd-run')
         deadline = time.monotonic() + args.deadline
         while True:
             try:
@@ -341,7 +452,7 @@ def host_main(args):
                 break
             except subprocess.TimeoutExpired:
                 pass
-            if mid_scan is None and probe_ready(probe_path):
+            if mid_scan is None and probe_ready(out_fd):
                 time.sleep(0.5)
                 mid_scan = scan_marker(token)
                 log(f'mid-run marker scan: {len(mid_scan[0])} marked processes')
@@ -354,64 +465,21 @@ def host_main(args):
         forced = f'driver error {type(e).__name__}: {e}'
         traceback.print_exc()
     finally:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        for signum in (signal.SIGTERM, signal.SIGHUP):
+        for signum in blocked:
             signal.signal(signum, signal.SIG_IGN)
-        if forced or proc is None or proc.poll() is None:
+        kill = bool(forced) or proc is None or proc.poll() is None
+        if kill:
             log(f'forced teardown: {forced}')
-            force_teardown(unit, log)
-        ended = wait_unit_ended(unit, 30)
-        run_exit = None
-        if proc is not None:
-            try:
-                run_exit = proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                run_exit = 'still running (not signalled)'
+        confirmed, ended, rounds = teardown(unit, proc, kill, log)
+        run_exit = proc.returncode if proc is not None else None
         sandbox_log.close()
 
-    rows.add('sandbox run completed without forced teardown', forced is None, forced or f'systemd-run exit {run_exit}')
-    rows.add('unit ended (inactive/unknown)', ended in ('inactive', 'unknown'), f'{unit}.service: {ended}')
-
-    # Evidence written inside the sandbox.
-    pid1 = read_json(os.path.join(out, 'pid1.json'))
-    if pid1 is None:
-        rows.add('isolation: sandbox PID 1 checks', False, 'pid1.json missing')
-    else:
-        rows.add('isolation: sandbox PID 1 checks', not pid1['problems'],
-                 '; '.join(pid1['problems']) or f"/work = {pid1['listing']}, no host bus socket, no real home")
-    inner = read_json(os.path.join(out, 'results.json'))
-    if inner is None:
-        rows.add('sandbox results', False, 'results.json missing (stage did not finish)')
-    else:
-        rows.extend(inner['rows'])
-
-    events, parse_problems = checks.parse_probe(probe_path, final=True)
-    problems = parse_problems + checks.global_problems(events, ext_name, token, final=True)
-    rows.add('host re-check: probe log rules', not problems, '; '.join(problems[:5]) or f'{len(events)} lines')
-    env_problems = checks.env_problems(events, {'system_bus': SYSTEM_BUS, 'session_bus_prefix': SESSION_BUS_PREFIX,
-                                                'host_home': home})
-    rows.add('host re-check: Shell env = private buses', not env_problems, '; '.join(env_problems) or 'ok')
-
-    shell_log = os.path.join(out, 'shell.log')
-    if os.path.exists(shell_log):
-        with open(shell_log, encoding='utf-8', errors='replace') as f:
-            text = f.read()
-        found = checks.scan_log(text, checks.log_needles([uuid, PROBE_UUID], ext_name))
-        rows.add('shell log: no errors attributed to Vitals or the probe', not found,
-                 ' | '.join(' / '.join(entry) for entry in found)[:600] or f'{len(text.splitlines())} lines scanned')
-    else:
-        rows.add('shell log: no errors attributed to Vitals or the probe', False, 'shell.log missing')
-
-    dconf_after = dconf_state(dconf_paths)
-    leaks = dconf_leaks(dconf_paths)
-    rows.add('real dconf db unchanged (sha256, mtime)', dconf_before == dconf_after,
-             json.dumps(dconf_after) if dconf_before == dconf_after else
-             f'before {dconf_before} after {dconf_after}; the probe uuid is '
-             f'{"PRESENT" if leaks else "absent"} in it, so a write by the live session is '
-             f'{"ruled out" if leaks else "possible"}: check, then re-run')
-    rows.add('real dconf db holds no test setting (probe uuid)', not leaks,
-             f'found in {leaks}' if leaks else 'absent')
-
+    # Cleanup verification first: it must not depend on anything the sandbox wrote.
+    rows.add('sandbox run completed: no forced teardown, systemd-run exit 0', forced is None and run_exit == 0,
+             forced or f'systemd-run exit {run_exit}')
+    rows.add('unit ended and launcher exited (cleanup confirmed)', confirmed,
+             f'{unit}.service: {ended} after {rounds} round(s)' if confirmed
+             else f'UNCONFIRMED after 30s: {unit}.service: {ended}')
     if mid_scan is None:
         rows.add('mid-run marker scan saw the sandbox', False, 'probe never became ready; scan not taken')
     else:
@@ -426,26 +494,94 @@ def host_main(args):
     rows.add('no marked process left', not hits, f'{hits}; {unreadable} environs unreadable' if hits
              else f'0 marked; {unreadable} environs unreadable')
 
-    return finish(rows, child, child_st, keep=args.keep, log=log)
+    dconf_after = dconf_state(dconf_paths)
+    leaks = dconf_leaks(dconf_paths)
+    rows.add('real dconf db unchanged (sha256, mtime)', dconf_before == dconf_after,
+             json.dumps(dconf_after) if dconf_before == dconf_after else
+             f'before {dconf_before} after {dconf_after}; the probe uuid is '
+             f'{"PRESENT" if leaks else "absent"} in it, so a write by the live session is '
+             f'{"ruled out" if leaks else "possible"}: check, then re-run')
+    rows.add('real dconf db holds no test setting (probe uuid)', not leaks,
+             f'found in {leaks}' if leaks else 'absent')
+
+    evidence_rows(rows, out_fd, token, uuid, ext_name, home)
+    return finish(rows, child, child_st, out_fd, keep=args.keep, log=log)
 
 
-def probe_ready(path):
+def evidence_rows(rows, out_fd, token, uuid, ext_name, home):
+    """Rows from the files the sandbox wrote. They are untrusted: read through the pinned dir without
+    following links, and any malformed piece becomes a failed row instead of an exception."""
+    def section(label, fn):
+        try:
+            fn()
+        except Exception as e:  # noqa: BLE001
+            rows.add(label, False, f'malformed or unsafe evidence: {type(e).__name__}: {e}')
+
+    def text(name):
+        data = read_regular(name, dir_fd=out_fd)
+        return None if data is None else data.decode('utf-8', errors='replace')
+
+    def pid1():
+        data = text('pid1.json')
+        if data is None:
+            rows.add('isolation: sandbox PID 1 checks', False, 'pid1.json missing')
+            return
+        doc = json.loads(data)
+        problems, listing = doc['problems'], doc['listing']
+        if not (isinstance(problems, list) and all(isinstance(p, str) for p in problems) and isinstance(listing, list)):
+            raise EvidenceError('pid1.json fields have the wrong types')
+        rows.add('isolation: sandbox PID 1 checks', not problems,
+                 '; '.join(problems) or f'/work = {listing}, no host bus socket, no real home')
+
+    def inner():
+        data = text('results.json')
+        if data is None:
+            rows.add('sandbox results', False, 'results.json missing (stage did not finish)')
+            return
+        doc = json.loads(data)
+        items = doc['rows']
+        if not (isinstance(items, list) and items and all(
+                isinstance(r, dict) and isinstance(r.get('name'), str) and isinstance(r.get('ok'), bool)
+                and isinstance(r.get('detail'), str) for r in items)):
+            raise EvidenceError('results.json rows are empty or have the wrong shape')
+        rows.extend([{'name': r['name'], 'ok': r['ok'], 'detail': r['detail']} for r in items])
+
+    def probe():
+        data = text('probe.jsonl')
+        if data is None:
+            events, problems = [], ['probe log missing']
+        else:
+            events, problems = checks.parse_probe_text(data, final=True)
+        problems = problems + checks.global_problems(events, ext_name, token, final=True)
+        rows.add('host re-check: probe log rules', not problems, '; '.join(problems[:5]) or f'{len(events)} lines')
+        env_problems = checks.env_problems(events, {'system_bus': SYSTEM_BUS, 'session_bus_prefix': SESSION_BUS_PREFIX,
+                                                    'host_home': home})
+        rows.add('host re-check: Shell env = private buses', not env_problems, '; '.join(env_problems) or 'ok')
+
+    def shell_log():
+        data = text('shell.log')
+        if data is None:
+            rows.add('shell log: no errors attributed to Vitals or the probe', False, 'shell.log missing')
+            return
+        found = checks.scan_log(data, checks.log_needles([uuid, PROBE_UUID], ext_name))
+        rows.add('shell log: no errors attributed to Vitals or the probe', not found,
+                 ' | '.join(' / '.join(entry) for entry in found)[:600] or f'{len(data.splitlines())} lines scanned')
+
+    section('isolation: sandbox PID 1 checks', pid1)
+    section('sandbox results', inner)
+    section('host re-check: probe log rules', probe)
+    section('shell log: no errors attributed to Vitals or the probe', shell_log)
+
+
+def probe_ready(out_fd):
     try:
-        with open(path, encoding='utf-8', errors='replace') as f:
-            return any('"ev":"ready"' in line for line in f)
-    except FileNotFoundError:
+        data = read_regular('probe.jsonl', dir_fd=out_fd)
+    except EvidenceError:
         return False
+    return data is not None and b'"ev":"ready"' in data
 
 
-def read_json(path):
-    try:
-        with open(path) as f:
-            return json.load(f)
-    except (FileNotFoundError, ValueError):
-        return None
-
-
-def finish(rows, child, child_st, keep, log):
+def finish(rows, child, child_st, out_fd, keep, log):
     width = max(len(r['name']) for r in rows.rows)
     print()
     for r in rows.rows:
@@ -453,18 +589,102 @@ def finish(rows, child, child_st, keep, log):
     ok = rows.all_ok()
     print(f"\n{'PASS' if ok else 'FAIL'}: {sum(r['ok'] for r in rows.rows)}/{len(rows.rows)} checks passed")
     if child:
-        out = os.path.join(child, 'out')
         if ok and not keep:
             st = os.lstat(child)
             if stat.S_ISDIR(st.st_mode) and (st.st_dev, st.st_ino) == (child_st.st_dev, child_st.st_ino):
-                shutil.rmtree(child)
+                shutil.rmtree(child)  # fd-based; never follows links inside the child
                 log(f'removed work dir {child}')
             else:
                 log(f'work dir {child} changed identity; not removed')
-        else:
-            write_json_atomic(os.path.join(out, 'host-results.json'), {'rows': rows.rows, 'ok': ok})
-            log(f'kept output dir: {out}')
+        elif out_fd is not None:
+            try:
+                write_report(out_fd, 'host-results.json', {'rows': rows.rows, 'ok': ok})
+            except OSError as e:
+                log(f'could not write host-results.json: {e}')
+            log(f'kept output dir: {os.path.join(child, "out")}')
+    if out_fd is not None:
+        os.close(out_fd)
     return 0 if ok else 1
+
+
+def host_self_test():
+    """Host-side safety cases on a throwaway dir: link-free reads and writes, uuid and staging rules,
+    malformed evidence. Returns failure strings."""
+    failures = []
+
+    def expect(cond, what):
+        if not cond:
+            failures.append(what)
+
+    with tempfile.TemporaryDirectory(prefix='vitals-e2e-selftest-') as tmp:
+        out = os.path.join(tmp, 'out')
+        os.mkdir(out)
+        target = os.path.join(tmp, 'outside.txt')
+        with open(target, 'w') as f:
+            f.write('untouched')
+        fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            os.symlink(target, os.path.join(out, 'host-results.json'))
+            os.symlink(target, os.path.join(out, 'pid1.json'))
+            os.mkfifo(os.path.join(out, 'probe.jsonl'))
+            write_report(fd, 'host-results.json', {'ok': True})
+            expect(open(target).read() == 'untouched', 'host I/O: report written through a symlink')
+            expect(not os.path.islink(os.path.join(out, 'host-results.json')), 'host I/O: report link not replaced')
+            for name in ('pid1.json', 'probe.jsonl'):
+                try:
+                    read_regular(name, dir_fd=fd)
+                    failures.append(f'host I/O: {name} (link or FIFO) read')
+                except EvidenceError:
+                    pass
+            expect(read_regular('absent.json', dir_fd=fd) is None, 'host I/O: absent file not None')
+            expect(probe_ready(fd) is False, 'host I/O: probe_ready accepted a FIFO')
+
+            # Malformed evidence becomes failed rows, never an exception.
+            os.unlink(os.path.join(out, 'pid1.json'))
+            os.unlink(os.path.join(out, 'probe.jsonl'))
+            write_new(os.path.join(out, 'pid1.json'), b'{"problems": "x"}')
+            write_new(os.path.join(out, 'results.json'), b'{"rows": [{"name": 1}]}')
+            write_new(os.path.join(out, 'probe.jsonl'), b'{"ev": "error"}\n')
+            rows = Rows()
+            try:
+                evidence_rows(rows, fd, 'M', 'u@x', 'X', '/home/u')
+                bad = [r['name'] for r in rows.rows if not r['ok']]
+                expect(len(bad) == len(rows.rows) == 5, f'host evidence: malformed files gave {rows.rows}')
+            except Exception as e:  # noqa: BLE001
+                failures.append(f'host evidence: malformed evidence raised {type(e).__name__}: {e}')
+        finally:
+            os.close(fd)
+
+        for value in ('', '.', '..', '../x', '/tmp/x', 'a/b', None, 3):
+            try:
+                checked_component(value, 'uuid')
+                failures.append(f'stage: uuid {value!r} accepted')
+            except StageError:
+                pass
+        expect(checked_component('Vitals@CoreCoding.com', 'uuid') == 'Vitals@CoreCoding.com', 'stage: good uuid refused')
+
+        src = os.path.join(tmp, 'src')
+        os.makedirs(os.path.join(src, 'helpers'))
+        with open(os.path.join(src, 'extension.js'), 'w') as f:
+            f.write('//')
+        for link, kind in ((os.path.join(src, 'helpers', 'linked.js'), 'file'), (os.path.join(src, 'linkdir'), 'dir')):
+            os.symlink(target if kind == 'file' else tmp, link)
+            try:
+                stage_tree(src, os.path.join(tmp, f'dest-{kind}'))
+                failures.append(f'stage: symlinked {kind} copied')
+            except StageError:
+                pass
+            os.unlink(link)
+        os.mkfifo(os.path.join(src, 'fifo'))
+        try:
+            stage_tree(src, os.path.join(tmp, 'dest-fifo'))
+            failures.append('stage: FIFO copied')
+        except StageError:
+            pass
+        os.unlink(os.path.join(src, 'fifo'))
+        stage_tree(src, os.path.join(tmp, 'dest-ok'))
+        expect(os.path.isfile(os.path.join(tmp, 'dest-ok', 'extension.js')), 'stage: plain tree not staged')
+    return failures
 
 
 # ================================================================ sandbox PID 1
@@ -705,13 +925,16 @@ class Session:
         crit = applied and self.wait_for(lambda: checks.first_qualifying_add(self.events(), seq_c, name, applied, s_c,
                                                                              0.02, 1.0), 20)
         events = self.events()
-        removed = [e for e in events if e.get('ev') == checks.REMOVE and e.get('id') == warn['id']]
+        # The warning must be removed by the critical's own qualifying invocation, before the add.
+        removed = checks.replacement_removal(events, warn['id'], crit) if crit else None
         ok = (bool(crit) and crit['title'] == checks.CRITICAL_TITLE and crit['urgency'] == checks.URGENCY_CRITICAL
-              and bool(removed) and removed[0]['seq'] < crit['seq'])
-        self.rows.add('c. critical: title, critical urgency, warning removed before the add', ok,
+              and removed is not None)
+        early = [e['seq'] for e in events if e.get('ev') == checks.REMOVE and e.get('id') == warn['id']]
+        self.rows.add('c. critical: title, critical urgency, warning replaced by the same reading', ok,
                       f'applied at reset seq {applied}; ' + (
-                          f"add seq {crit['seq']} urgency {crit['urgency']} body {crit['body']!r}; "
-                          f"warning removed at seq {removed[0]['seq'] if removed else None}" if crit
+                          f"add seq {crit['seq']} (inv {crit['inv']}) urgency {crit['urgency']} body {crit['body']!r}; "
+                          f"warning removed at seq {removed['seq'] if removed else None} in that reading"
+                          + ('' if removed else f' (removals of the warning: seqs {early})') if crit
                           else 'no qualifying critical add'))
 
         # d1. custom thresholds back to warning 1 / critical 100 (custom can only warn), colours set.
@@ -840,6 +1063,10 @@ def main():
     parser.add_argument('--debug-hang', choices=['session', 'pid1'],
                         help='test mode: sandbox stage hangs after the probe is ready (pid1: PID 1 also ignores '
                              'SIGTERM and never polls)')
+    parser.add_argument('--debug-cancel-after-popen', action='store_true',
+                        help='test mode: cancel the run right after starting systemd-run (before it registers the unit)')
+    parser.add_argument('--debug-delay-launch', type=float, default=0, metavar='S',
+                        help='test mode: start systemd-run only after S seconds (to cancel before it registers the unit)')
     parser.add_argument('--debug-print-pid', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -848,7 +1075,7 @@ def main():
     if args.stage == 'session':
         return session_main()
     if args.self_test:
-        failures = checks.self_test()
+        failures = checks.self_test() + host_self_test()
         for f in failures:
             print(f'FAIL  {f}')
         print('self-test: ' + ('PASS' if not failures else f'FAIL ({len(failures)})'))

@@ -30,6 +30,9 @@ def parse_probe_text(text, final):
             event = json.loads(line)
             if not isinstance(event, dict):
                 raise ValueError('not an object')
+            seq = event.get('seq')
+            if not isinstance(seq, int) or isinstance(seq, bool) or not isinstance(event.get('ev'), str):
+                raise ValueError('no integer seq or string ev')
         except ValueError as e:
             problems.append(f'probe line {number} unparsable ({e}): {line[:120]!r}')
             continue
@@ -130,6 +133,19 @@ def first_qualifying_add(events, after_seq, name, applied_seq, target, raw_min=N
     return None
 
 
+def replacement_removal(events, old_id, add):
+    """The removal of notification old_id that replaced it with `add`: emitted during the same reading
+    invocation as the add (so after the step's applied point, when that invocation qualifies) and before it.
+    None when the old notification went any other way (earlier, untagged, or never)."""
+    if not add or add.get('inv') is None:
+        return None
+    for e in events:
+        if (e.get('ev') == REMOVE and e.get('id') == old_id and e.get('inv') == add['inv']
+                and e['seq'] < add['seq']):
+            return e
+    return None
+
+
 def active_vitals_sources(events, name):
     active = set()
     for e in events:
@@ -211,17 +227,20 @@ def env_problems(events, expected):
 
 # ---------------------------------------------------------------- shell log
 
-HEADLINE = re.compile(r'JS ERROR|Exception|TypeError|ReferenceError|Gjs-CRITICAL')
-# Stack lines that follow a headline: GJS `name@file:line:col` frames, and the
-# `== Stack trace for context 0x... ==` dump with `#N  addr  b|i|I  file:line (addr @ off)` frames.
+# Any GLib critical (`Gjs-CRITICAL **:`, `GNOME Shell-CRITICAL **:` from console.error, ...) is a headline too.
+HEADLINE = re.compile(r'JS ERROR|Exception|TypeError|ReferenceError|-CRITICAL \*\*:')
+# Stack lines that follow a headline: GJS `name@file:line:col` frames, the Shell's `Stack trace:` header,
+# and the `== Stack trace for context 0x... ==` dump with `#N  addr  b|i|I  file:line (addr @ off)` frames.
 FRAME = re.compile(r'^\s*(?:[^\s@]*@\S+:\d+(?::\d+)?'
+                   r'|Stack trace:'
                    r'|== Stack trace for context \S+ =='
                    r'|#\d+\s+[0-9a-fA-F]+\s+\S+\s+\S+:\d+\s+\(.*\))\s*$')
 
 
 def scan_log(text, needles):
-    """Error entries (headline + following stack frames) attributed to any needle.
-    Returns a list of entries, each a list of lines."""
+    """Error entries (headline + following stack lines) attributed to any needle.
+    Blank lines stay inside an entry only when stack lines follow them (the Shell prints
+    `headline`, a blank line, `Stack trace:`, frames). Returns a list of entries, each a list of lines."""
     lines = text.splitlines()
     found = []
     i = 0
@@ -231,9 +250,15 @@ def scan_log(text, needles):
             continue
         entry = [lines[i]]
         i += 1
-        while i < len(lines) and FRAME.match(lines[i]):
-            entry.append(lines[i])
-            i += 1
+        while i < len(lines):
+            j = i
+            while j < len(lines) and not lines[j].strip():
+                j += 1
+            if j < len(lines) and FRAME.match(lines[j]):
+                entry.append(lines[j])
+                i = j + 1
+            else:
+                break
         if any(needle in line for line in entry for needle in needles):
             found.append(entry)
     return found
@@ -289,6 +314,28 @@ def self_test():
     ])
     expect(len(scan_log(dump, needles)) == 1, 'scanner: Gjs-CRITICAL stack dump naming the uuid only in a frame missed')
     expect(scan_log(dump.replace(uuid, 'other@ext'), needles) == [], 'scanner: stack dump of another extension flagged')
+    shell_layout = [
+        '(gnome-shell:106): GNOME Shell-CRITICAL **: 13:25:22.403: TypeError: this._source is null',
+        '',
+        'Stack trace:',
+        f'  _show@file:///work/data/gnome-shell/extensions/{uuid}/notifier.js:140:13',
+        '  @resource:///org/gnome/shell/ui/init.js:20:20',
+        '  ',
+        '',
+    ]
+    unrelated = [
+        '(gnome-shell:106): GNOME Shell-CRITICAL **: 13:25:22.404: Gio.DBusError: GDBus.Error: unrelated',
+        '',
+        'Stack trace:',
+        '  asyncCallback@resource:///org/gnome/gjs/modules/core/overrides/Gio.js:115:23',
+        '  ',
+        f'invoking IsSupported() failed: a non-stack line that mentions {uuid}',
+    ]
+    found = scan_log('\n'.join(shell_layout + unrelated), needles)
+    expect(len(found) == 1 and found[0][1] == 'Stack trace:' and 'notifier.js' in found[0][2],
+           'scanner: Shell layout (blank line, Stack trace:, frames) with a Vitals frame missed or merged')
+    expect(scan_log('\n'.join(unrelated), needles) == [],
+           'scanner: unrelated Shell-layout entry flagged by a following non-stack line')
     expect(len(scan_log('Vitals: cannot show notification: TypeError: x', needles)) == 1,
            'scanner: notifier console.error not flagged')
     expect(len(scan_log(f'(gnome-shell:7): Gjs-CRITICAL **: Extension {uuid}: boom', needles)) == 1,
@@ -379,12 +426,41 @@ def self_test():
     log = [{**e, 'run': 'OTHER'} for e in base]
     expect(global_problems(log, 'Vitals', 'M', True), 'global: stale run marker accepted')
 
-    events, problems = parse_probe_text('{"seq": 1}\n{"seq": 2', final=True)
+    # Step c: the warning's removal must come from the critical's own (qualifying) invocation, before it.
+    s_c = {**s_ab, 'critical': 2}
+    warn = [_ev(1, 'reading-start', inv=1, raw=0.5, settings=s_ab), add(2, 1, WARNING_TITLE, URGENCY_NORMAL, nid=4),
+            _ev(3, 'reading-done', inv=1)]
+    good = warn + [
+        _ev(4, 'reset', inv=None, before=s_c, after=s_c),
+        _ev(5, 'reading-start', inv=2, raw=0.5, settings=s_c),
+        _ev(6, REMOVE, id=4, source_id=1, source_title='Vitals', inv=2),
+        add(7, 2, CRITICAL_TITLE, URGENCY_CRITICAL, nid=6),
+        _ev(8, 'reading-done', inv=2),
+    ]
+    crit = first_qualifying_add(good, 3, 'Vitals', 4, s_c, 0.02, 1.0)
+    expect(crit is not None and replacement_removal(good, 4, crit) is not None,
+           'replacement: removal inside the critical invocation rejected')
+    early = warn + [  # the reviewer's replay: warning and source removed during step b, ids cleared
+        _ev(4, REMOVE, id=4, source_id=1, source_title='Vitals', inv=None),
+        _ev(5, 'reset', inv=None, before=s_c, after=s_c),
+        _ev(6, 'reading-start', inv=2, raw=0.5, settings=s_c),
+        add(7, 2, CRITICAL_TITLE, URGENCY_CRITICAL, nid=6),
+        _ev(8, 'reading-done', inv=2),
+    ]
+    crit = first_qualifying_add(early, 3, 'Vitals', 5, s_c, 0.02, 1.0)
+    expect(crit is not None and replacement_removal(early, 4, crit) is None,
+           'replacement: warning removed before the critical step accepted')
+    expect(replacement_removal(good, 4, None) is None, 'replacement: accepted without a critical add')
+
+    events, problems = parse_probe_text('{"seq": 1, "ev": "a"}\n{"seq": 2, "ev": "b"', final=True)
     expect(len(events) == 1 and problems, 'parse: partial last line accepted at EOF')
-    events, problems = parse_probe_text('{"seq": 1}\n{"seq": 2', final=False)
+    events, problems = parse_probe_text('{"seq": 1, "ev": "a"}\n{"seq": 2, "ev": "b"', final=False)
     expect(len(events) == 1 and not problems, 'parse: partial last line failed while polling')
-    events, problems = parse_probe_text('{"seq": 1}\nnot json\n', final=False)
+    events, problems = parse_probe_text('{"seq": 1, "ev": "a"}\nnot json\n', final=False)
     expect(problems, 'parse: garbage line accepted')
+    events, problems = parse_probe_text('{"ev": "error", "message": "x"}\n{"seq": "2", "ev": "ready"}\n'
+                                        '{"seq": true, "ev": "ready"}\n{"seq": 4}\n', final=True)
+    expect(events == [] and len(problems) == 4, 'parse: line without an integer seq or string ev accepted')
 
     # Qualifying readings need the warning band and reading-done.
     log = [

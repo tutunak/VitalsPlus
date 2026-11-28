@@ -46,7 +46,10 @@ host:  run.py (driver, stdlib Python)
   — everything but dotfiles, `README.md`, `AGENTS.md`, `howtouse.gif`, `tools/`, `*.po`, `vitals.pot` and a
   stale `gschemas.compiled`, as in `.github/workflows/main.yml` — then `msgfmt` for each locale and
   `glib-compile-schemas --strict`, into `data/gnome-shell/extensions/<uuid>/`; the probe extension next to it.
-  The uuid, name and schema id are read from `metadata.json`, never hard-coded.
+  The uuid, name and schema id are read from `metadata.json`, never hard-coded; the uuid must be a single path
+  component (no `/`, `.` or `..`). A symlink or non-regular file anywhere in the staged set is refused, every
+  input is opened with `O_NOFOLLOW`, and `msgfmt` gets each `.po` on stdin, so nothing outside the source tree
+  (e.g. under the real home) can be copied into `/work`.
 - **Sandbox**: `--clearenv` plus only the variables the driver sets; `/usr` and `/etc` read-only (with the
   merged-`/usr` symlinks), fresh `/proc` and `/dev`, tmpfs on `/tmp`, `/run`, `/var` and `/home`, the checkout
   read-only at `/src`, the work dir read-write at `/work`, `0700` dirs for `XDG_RUNTIME_DIR` and the bus
@@ -90,19 +93,21 @@ the step. Probe output only counts once its `seq` is past the step's start.
 | load | probe enabled at start | Vitals `ACTIVE` via `gnome-extensions info`, probe wrapped the button |
 | a | custom, warning 1, critical 100 | a warning add, source titled with the metadata name, normal urgency |
 | b | same | over ≥ 5 s, ≥ 3 qualifying `reading-done` with raw in [0.01, 1.0) after it, exactly one add since enabling |
-| c | critical 2 | a critical add (urgency 3, raw ≥ 0.02); the warning's `notification-removed` comes before it |
+| c | critical 2 | a critical add (urgency 3, raw ≥ 0.02); the warning's `notification-removed` carries the same qualifying invocation and comes before it |
 | d1 | critical 100, `memory-colors` `['0 0 1 0','2 1 1 0','3 1 0 0']`, still custom | a warning add with `warning at 1%`, then ≥ 2 more readings, no critical |
 | d2 | `memory-notify-source 0` | a critical add with `critical at 3%`, raw in [0.03, 1.0): only the colour bands can make it critical |
 | e | `gnome-extensions disable` | a fresh Vitals `source-removed`, no active Vitals source, state exactly `INACTIVE` in 15 s, no reading after |
 | f | — | the Shell process is alive at every step and at teardown |
 
-Whole-log rules: no `error` line; `seq` contiguous and every line carries this run's marker; no partial or
-unparsable line at the end; every Vitals add carries an invocation that logged `reading-done`; at most one
-Vitals notification active at any time; no critical add from an invocation that observed custom thresholds
-with critical 100. The Shell log scan groups an error headline (`JS ERROR`, `Exception`, `TypeError`,
-`ReferenceError`, `Gjs-CRITICAL`) with the stack frames that follow and flags it when the headline or any frame
-names the Vitals or probe uuid (GJS names the file only in the stack for async errors), or the headline starts
-with `<name>: `.
+Whole-log rules: no `error` line; every line has an integer `seq` and a string `ev`, `seq` is contiguous and
+every line carries this run's marker; no partial or unparsable line at the end; every Vitals add carries an
+invocation that logged `reading-done`; at most one Vitals notification active at any time; no critical add from
+an invocation that observed custom thresholds with critical 100. The Shell log scan groups an error headline
+(`JS ERROR`, `Exception`, `TypeError`, `ReferenceError`, any GLib `-CRITICAL **:` such as `Gjs-CRITICAL` or the
+Shell's `console.error` output) with the stack lines that follow — GJS `name@file:line` frames, the Shell's
+blank line + `Stack trace:` + indented frames, and `== Stack trace for context ==` dumps — and flags it when the
+headline or any frame names the Vitals or probe uuid (GJS names the file only in the stack for async errors), or
+the headline starts with `<name>: `.
 
 ## Teardown and lifetime
 
@@ -112,9 +117,15 @@ with `<name>: `.
   namespace; bwrap exits; the unit finishes and `--collect` removes it.
 - Forced teardown (deadline, driver error, Ctrl-C, SIGTERM/SIGHUP to the driver):
   `systemctl --user kill --signal=SIGKILL vitals-e2e-<token>.service` — the kernel delivers it to every
-  process in the unit's cgroup, whatever state bwrap's monitor or PID 1 is in — then a bounded wait until
-  `systemctl --user is-active` says `inactive` or `unknown`. This is the only thing the driver ever signals.
-  `systemd-run` runs in its own session, so a terminal Ctrl-C reaches only the driver.
+  process in the unit's cgroup, whatever state bwrap's monitor or PID 1 is in — repeated every 0.3 s until the
+  launcher (`systemd-run`) has exited **and** `systemctl --user is-active` says `inactive` or `unknown`, bounded
+  at 30 s; past the bound the row reports cleanup as unconfirmed (FAIL). A kill that lands before `systemd-run`
+  has registered the unit fails ("not loaded") while the launcher can still start it, which is why neither that
+  failure nor an inactive state counts until the launcher is done. This is the only thing the driver ever
+  signals. `systemd-run` runs in its own session, so a terminal Ctrl-C reaches only the driver, and SIGINT,
+  SIGTERM and SIGHUP are blocked around its `Popen`, so an interruption can't lose the launcher's handle.
+- The run passes only when it ended without forced teardown **and** `systemd-run` exited 0 (the session
+  stage's, PID 1's and bwrap's exit code; a `RuntimeMaxSec` stop is non-zero), on top of the evidence rows.
 - If the driver dies (even SIGKILL), `RuntimeMaxSec` stops the unit (SIGTERM, then SIGKILL after
   `TimeoutStopSec=5`). `--die-with-parent` stays on bwrap but nothing relies on it.
 - Leftover check after every run: the unit is `inactive`/`unknown` and no readable `/proc/*/environ` carries
@@ -129,6 +140,12 @@ with `mkdtemp` (atomic). Only that child is staged, bound as `/work` and removed
 `--keep`, and only if `lstat` still shows the same directory (same dev/inode, not a symlink). Anything else in the
 parent is never visible in the sandbox and never deleted. On failure the child is kept and its `out/` holds
 `sandbox.log`, `shell.log`, `probe.jsonl`, `pid1.json`, `results.json` and `host-results.json`.
+
+Everything in `out/` after launch is untrusted (the extension under test ran with write access to it). The driver
+opens `out/` once, before launch, and keeps that fd: evidence is read relative to it with `O_NOFOLLOW|O_NONBLOCK`
+and must be a regular file (a link, FIFO or oversized file is a failed row, never followed); the host report is
+created there exclusively under a random name and renamed into place. The unit and leftover rows are computed
+before any evidence is parsed, and each evidence section turns malformed content into a failed row.
 
 ## What it never touches
 
