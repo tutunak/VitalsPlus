@@ -1,6 +1,6 @@
 # Vitals Plus — agent notes
 
-This repo is Vitals Plus, a fork of corecoding/Vitals. Install and switch back with `tools/install.sh` (`--migrate-settings` copies the settings of the original or the previous uuid `vitals-fork@tutunak.github.io`); what the rename did and what is still open before an EGO submission is in `tools/RENAMING.md`.
+This repo is Vitals Plus, a fork of corecoding/Vitals. Install and switch back with `tools/install.sh` (`--migrate-settings` copies the settings of the original or the previous uuid `vitals-fork@tutunak.github.io`); what the rename did and how to submit to EGO is in `tools/RENAMING.md`.
 
 GNOME Shell extension (`vitals-plus@tutunak.github.io`) that polls hardware sensors asynchronously and shows them in the top bar. Runtime is GJS ES modules (Shell 45–50). Official getting-started and practices: [Creating an extension](https://gjs.guide/extensions/development/creating.html), [Anatomy](https://gjs.guide/extensions/overview/anatomy.html), [Imports](https://gjs.guide/extensions/overview/imports-and-modules.html), [Debugging](https://gjs.guide/extensions/development/debugging.html), [Best practices](https://gjs.guide/extensions/review-guidelines/best-practices.html).
 

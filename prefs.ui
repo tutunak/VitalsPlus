@@ -555,7 +555,7 @@
     <child>
       <object class="AdwPreferencesGroup">
         <property name="title" translatable="yes">About</property>
-        <property name="description" translatable="yes">Feature requests or bugs? Please visit &lt;a href=&quot;https://github.com/tutunak/VitalsPlus/issues&quot;&gt;GitHub&lt;/a&gt;. Based on &lt;a href=&quot;https://github.com/corecoding/Vitals&quot;&gt;Vitals by corecoding&lt;/a&gt;. No warranty, expressed or implied.</property>
+        <property name="description" translatable="yes">Vitals Plus by &lt;a href=&quot;https://github.com/tutunak&quot;&gt;Dmitrii Kotov (tutunak)&lt;/a&gt;, based on &lt;a href=&quot;https://github.com/corecoding/Vitals&quot;&gt;Vitals by corecoding&lt;/a&gt;. Feature requests or bugs? Please visit &lt;a href=&quot;https://github.com/tutunak/VitalsPlus/issues&quot;&gt;GitHub&lt;/a&gt;. No warranty, expressed or implied.</property>
         <property name="margin-start">10</property>
         <property name="margin-end">10</property>
       </object>
@@ -915,7 +915,6 @@
               <object class="GtkComboBoxText" id="network-public-ip-provider">
                 <property name="valign">center</property>
                 <items>
-                  <item translatable="yes">Core Coding</item>
                   <item translatable="yes">MyIP.com</item>
                   <item translatable="yes">ipify</item>
                 </items>

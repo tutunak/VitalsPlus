@@ -130,23 +130,14 @@ msgid "About"
 msgstr "關於"
 
 #: prefs.ui:394
-#, fuzzy
-#| msgid ""
-#| "Feature requests or bugs? Please visit <a "
-#| "href=\"https://github.com/corecoding/Vitals/issues\">GitHub</a>. No "
-#| "warranty, expressed or implied. <a "
-#| "href=\"https://corecoding.com/donate.php\">Donate</a> if you found this "
-#| "useful."
 msgid ""
+"Vitals Plus by <a href=\"https://github.com/tutunak\">Dmitrii Kotov "
+"(tutunak)</a>, based on <a "
+"href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
 "Feature requests or bugs? Please visit <a "
-"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. Based on "
-"<a href=\"https://github.com/corecoding/Vitals\">Vitals by corecoding</a>. "
-"No warranty, expressed or implied."
+"href=\"https://github.com/tutunak/VitalsPlus/issues\">GitHub</a>. No "
+"warranty, expressed or implied."
 msgstr ""
-"有功能需求或發現問題嗎？請前往 <a href=\"https://github."
-"com/corecoding/Vitals/issues\">GitHub</a>。不提供任何明示或暗示的"
-"保固。若覺得實用，歡迎 <a href=\"https://corecoding.com/donate."
-"php\">捐款</a>。"
 
 #: prefs.ui:421
 msgid "Sensors"

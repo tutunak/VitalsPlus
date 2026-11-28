@@ -52,7 +52,7 @@ class FakeSettings {
             'memory-notify': true, 'memory-notify-source': 1, 'memory-notify-warning': 80,
             'memory-notify-critical': 90, 'memory-colors': [],
             'temperature-notify': true, 'temperature-notify-source': 0, 'temperature-notify-warning': 80,
-            'temperature-notify-critical': 90, 'temperature-colors': [], 'unit': 0, ...values,
+            'temperature-notify-critical': 90, 'temperature-colors': [], ...values,
         };
         this.handlers = [];
     }
@@ -96,19 +96,14 @@ function setup(values = {}, sensors = undefined) {
     return {settings, notifier: new Notifier(extension, settings, sensors)};
 }
 
-// A test-only registry entry shaped like a future temperature sensor: raw millidegrees,
-// compared in the unit the panel shows (values.js: /1000, then Fahrenheit when unit == 1).
+// A test-only second registry entry: raw millidegrees, compared in degrees Celsius.
 const TEMP_KEY = '_temperature_cpu_';
 const temperatureEntry = {
     key: TEMP_KEY,
     prefix: 'temperature-notify',
     colorsKey: 'temperature-colors',
     icon: 'temperature-symbolic.svg',
-    convert: (raw, settings) => {
-        let celsius = raw / 1000;
-        return settings.get_int('unit') === 1 ? 9 / 5 * celsius + 32 : celsius;
-    },
-    settingsKeys: ['unit'],
+    convert: raw => raw / 1000,
     max: Infinity,
     margin: 5,
     warningTitle: 'Temperature is high',
@@ -252,30 +247,15 @@ test('destroy without any notification is safe', () => {
 
 test('shipped registry is memory only', () => {
     equal(watchedSensors().map(e => e.key), [KEY]);
-    equal(watchedSensors()[0].settingsKeys, []);
 });
 
-test('converter gets the live settings: 85 C hits a 180 F breakpoint only in Fahrenheit mode', () => {
-    let {settings, notifier} = setup({'temperature-colors': ['180 1 0 0']}, [temperatureEntry]);
-    notifier.onReading(TEMP_KEY, 85000);
-    equal(live().length, 0, 'Celsius: 85 < 180');
-    settings.set('unit', 1);
-    notifier.onReading(TEMP_KEY, 85000);
+test('a converted reading is compared and shown in the converted unit', () => {
+    let {notifier} = setup({'temperature-colors': ['70 0 1 0', '80 1 0 0']}, [temperatureEntry]);
+    notifier.onReading(TEMP_KEY, 85400);
     equal(live().map(n => n.title), ['Temperature is critical']);
-    equal(live()[0].body, '185° (critical at 180°).');
-    notifier.destroy();
-});
-
-test('Celsius breakpoints compare in Celsius; a unit change resets the state', () => {
-    let {settings, notifier} = setup({'temperature-colors': ['70 0 1 0', '80 1 0 0']}, [temperatureEntry]);
-    notifier.onReading(TEMP_KEY, 85000);
-    equal(live().map(n => n.title), ['Temperature is critical']);
+    equal(live()[0].body, '85° (critical at 80°).');
     notifier.onReading(TEMP_KEY, 86000);
     equal(events.filter(e => e[0] === 'add-notification').length, 1, 'no repeat');
-    settings.set('unit', 1); // 86 C = 186.8 F, above both breakpoints; state was reset
-    notifier.onReading(TEMP_KEY, 86000);
-    equal(events.filter(e => e[0] === 'add-notification').length, 2, 'notifies again after reset');
-    equal(live().length, 1, 'replaced, not stacked');
     notifier.destroy();
 });
 

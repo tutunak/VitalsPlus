@@ -16,10 +16,15 @@ import {
     sensorKeyBelongsToColorPage,
     sensorKeyFromTypeLabel,
 } from './helpers/colors.js';
-import {effectiveThresholds, formatThreshold} from './helpers/notify.js';
+import {effectiveThresholds} from './helpers/notify.js';
 import * as SensorsModule from './sensors.js';
 
 const SENSOR_DISCOVERY_SETTLE_SECONDS = 2;
+
+// network-public-ip-provider stores 1=MyIP.com, 2=ipify; 0 was a service that is gone and counts as ipify.
+// The combo lists MyIP.com (row 0) and ipify (row 1), so a row is its stored value minus 1.
+const MYIP_PROVIDER = 1;
+const IPIFY_PROVIDER = 2;
 
 // Notification rows per sensor page; keys and ranges match notifier.js.
 const NOTIFY_PREFS = {
@@ -221,7 +226,6 @@ class Settings {
     }
 
     _bind_sensor_page_gates() {
-        let providerWidget = this.builder.get_object('network-public-ip-provider');
         let flagWidget = this.builder.get_object('network-public-ip-show-flag');
 
         this._sensorPageGates = {
@@ -246,9 +250,10 @@ class Settings {
                     'network-speed-unit',
                 ],
                 afterSync: (networkEnabled) => {
-                    // Keep flag disabled for ipify even when network monitoring is on.
+                    // Only MyIP.com returns a country, so keep the flag row disabled for ipify even when network
+                    // monitoring is on. Read the setting: the combo is not set yet during the first sync.
                     this._action_row_for(flagWidget).set_sensitive(
-                        networkEnabled && providerWidget.get_active() !== 2);
+                        networkEnabled && this._settings.get_int('network-public-ip-provider') === MYIP_PROVIDER);
                 },
             },
             'storage': { toggle: 'show-storage', widgets: ['storage-path', 'storage-measurement'] },
@@ -347,7 +352,7 @@ class Settings {
         sensors = [
             'position-in-panel', 'unit', 'network-speed-format', 'network-speed-unit',
             'memory-measurement', 'storage-measurement', 'battery-slot', 'icon-style',
-            'network-public-ip-provider', 'memory-notify-source'
+            'memory-notify-source'
         ];
         for (let key in sensors) {
             let sensor = sensors[key];
@@ -359,8 +364,13 @@ class Settings {
             });
         }
 
+        // Row i is value i + 1. A stored 0 or any unknown value shows as ipify and is left in the settings.
         let providerWidget = this.builder.get_object('network-public-ip-provider');
-        providerWidget.connect('changed', () => {
+        providerWidget.set_active(this._settings.get_int('network-public-ip-provider') === MYIP_PROVIDER ? 0 : IPIFY_PROVIDER - 1);
+        providerWidget.connect('changed', (widget) => {
+            let row = widget.get_active();
+            if (row >= 0)
+                this._settings.set_int('network-public-ip-provider', row + 1);
             this._sync_sensor_page_sensitivity('network');
         });
 
@@ -404,18 +414,16 @@ class Settings {
     }
 
     _notify_subtitle({warning, critical, origin}) {
-        let w = warning === null ? null : formatThreshold(warning);
-        let c = formatThreshold(critical);
         if (origin === 'fallback')
             return _('No color thresholds above 0%; using the custom values below');
         if (origin === 'colors') {
-            return w === null
-                ? _('Critical at %s%% (from Threshold Colors)').format(c)
-                : _('Warning at %s%%, critical at %s%% (from Threshold Colors)').format(w, c);
+            return warning === null
+                ? _('Critical at %s%% (from Threshold Colors)').format(critical)
+                : _('Warning at %s%%, critical at %s%% (from Threshold Colors)').format(warning, critical);
         }
-        return w === null
-            ? _('Critical at %s%%').format(c)
-            : _('Warning at %s%%, critical at %s%%').format(w, c);
+        return warning === null
+            ? _('Critical at %s%%').format(critical)
+            : _('Warning at %s%%, critical at %s%%').format(warning, critical);
     }
 
     // Subtitle shows the thresholds in effect; custom spin rows are only sensitive while they apply.

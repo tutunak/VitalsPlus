@@ -11,7 +11,7 @@ const realRead = File.prototype.read;
 
 function stub(onValue) {
     return {
-        _memoryReadPending: null,
+        _memoryReadPending: false,
         _returnValue(callback, label, value, type, format) {
             onValue(label, value, type, format);
             callback(label, value, type, format);
@@ -77,7 +77,7 @@ await testAsync('real read: overlapping calls deliver one batch; the next call r
 
     queryMemory.call(self, () => {});
     await waitUntil(() => usage.length === 2);
-    equal(self._memoryReadPending, null, 'released after second read');
+    equal(self._memoryReadPending, false, 'released after second read');
 });
 
 await testAsync('guard is held through delivery: a refresh from inside a callback starts no read', async () => {
@@ -94,7 +94,7 @@ await testAsync('guard is held through delivery: a refresh from inside a callbac
         await wait(20);
         equal(reads.length, 1, 'reentrant refresh started no second read');
         equal(pendingSeen, [true], 'guard still held during delivery');
-        equal(self._memoryReadPending, null, 'released after delivery');
+        equal(self._memoryReadPending, false, 'released after delivery');
     });
 });
 
@@ -117,7 +117,7 @@ await testAsync('reentrant refresh then a thrown callback leaves no second read 
         reads[0].resolve(meminfo(95));
         await wait(20);
         equal(reads.length, 1, 'no read B started during the failing delivery');
-        equal(self._memoryReadPending, null, 'A released its own guard once');
+        equal(self._memoryReadPending, false, 'A released its own guard once');
 
         queryMemory.call(self, () => {}); // read C
         equal(reads.length, 2);
@@ -126,7 +126,7 @@ await testAsync('reentrant refresh then a thrown callback leaves no second read 
         reads[1].resolve(meminfo(70));
         await wait(20);
         equal(delivered, [70], 'C delivered once, nothing older after it');
-        equal(self._memoryReadPending, null);
+        equal(self._memoryReadPending, false);
     });
 });
 
@@ -142,7 +142,7 @@ await testAsync('a genuine I/O rejection releases the guard; the next call reads
         equal(reads[0].path, '/proc/meminfo');
         reads[0].reject('No such file or directory');
         await wait(20);
-        equal(self._memoryReadPending, null, 'released after rejection');
+        equal(self._memoryReadPending, false, 'released after rejection');
         equal(delivered, []);
 
         queryMemory.call(self, () => {});

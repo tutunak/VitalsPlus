@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (c) 2026 Dmitrii Kotov (tutunak)
+
 /* Threshold notification core shared by the shell notifier, prefs and tests.
    No toolkit imports: this module must load in both processes and in plain gjs. */
 
@@ -123,16 +126,6 @@ export class LevelTracker {
 
         return Level.NONE;
     }
-}
-
-// Threshold as configured: 79.9 -> '79.9', 80 -> '80'.
-export function formatThreshold(threshold) {
-    return String(threshold);
-}
-
-// Usage as a whole percent.
-export function formatUsage(percent) {
-    return Math.round(percent);
 }
 
 // Closed-menu query filter plus the sensors that notifications watch.

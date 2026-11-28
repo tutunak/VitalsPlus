@@ -1,5 +1,6 @@
 /*
   Copyright (c) 2018, Chris Monahan <chris@corecoding.com>
+  Copyright (c) 2026, Dmitrii Kotov (tutunak)
 
   Redistribution and use in source and binary forms, with or without
   modification, are permitted provided that the following conditions are met:
@@ -50,6 +51,8 @@ export const Sensors = GObject.registerClass({
 
         this._last_processor = { 'core': {}, 'speed': [] };
 
+        this._publicIpLookup = 0;
+
         this._settingChangedSignals = [];
         this._addSettingChangedSignal('show-gpu', this._reconfigureNvidiaSmiProcess.bind(this));
         this._addSettingChangedSignal('update-time', this._reconfigureNvidiaSmiProcess.bind(this));
@@ -60,6 +63,7 @@ export const Sensors = GObject.registerClass({
         this._gpu_drm_vendors = null;
         this._gpu_drm_indices = null;
         this._nvidia_smi_process = null;
+        this._nvidia_gpu_count_process = null;
         this._nvidia_gpu_count = 1;
         this._nvidia_labels = [];
         this._bad_split_count = 0;
@@ -85,28 +89,26 @@ export const Sensors = GObject.registerClass({
     }
 
     _refreshIPAddress(callback) {
-        const provider = this._settings.get_int('network-public-ip-provider');
-        let url;
-        if (provider === 1)
-            url = 'https://api.myip.com';
-        else if (provider === 2)
-            url = 'https://api.ipify.org?format=json';
-        else
-            url = 'https://ipv4.corecoding.com';
+        // 1 is MyIP.com; 0 (a removed service) and any other value mean ipify
+        const provider = this._settings.get_int('network-public-ip-provider') === 1 ? 1 : 2;
+        const url = provider === 1 ? 'https://api.myip.com' : 'https://api.ipify.org?format=json';
+
+        // only the latest lookup may report, and only for the provider still selected: a slow MyIP.com
+        // answer that arrives after a switch to ipify would otherwise install its flag over the ipify result
+        const lookup = ++this._publicIpLookup;
 
         new FileModule.File(url).read().then(contents => {
+            if (lookup !== this._publicIpLookup)
+                return;
+            if (provider !== (this._settings.get_int('network-public-ip-provider') === 1 ? 1 : 2))
+                return;
+
             let obj = JSON.parse(contents);
             let cc = '';
-            let ip = '';
+            let ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
             if (provider === 1) {
                 cc = (obj && typeof obj['cc'] === 'string') ? obj['cc'].trim().toLowerCase() : '';
                 if (cc === 'xx') cc = ''; // MyIP.com uses XX when country is unknown; not a real flag
-                ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
-            } else if (provider === 2) {
-                ip = (obj && typeof obj['ip'] === 'string') ? obj['ip'].trim() : '';
-            } else {
-                cc = (obj && typeof obj['countryCode'] === 'string') ? obj['countryCode'].trim().toLowerCase() : '';
-                ip = (obj && typeof obj['IPv4'] === 'string') ? obj['IPv4'].trim() : '';
             }
             const showFlag = this._settings.get_boolean('network-public-ip-show-flag');
             let typeOut = (showFlag && /^[a-z]{2}$/.test(cc)) ? ('network-' + cc) : 'network';
@@ -185,44 +187,36 @@ export const Sensors = GObject.registerClass({
     }
 
     _queryMemory(callback) {
-        // overlapping refreshes must not deliver an older reading after a newer one
-        // (memory notifications track rising/falling levels), so keep one read in flight;
-        // the token is held through delivery and only its own read may release it
+        // one read at a time: memory notifications track rising and falling levels, so an older
+        // reading must not arrive after a newer one
         if (this._memoryReadPending) return;
-        const read = {};
-        this._memoryReadPending = read;
-        const release = () => {
-            if (this._memoryReadPending === read)
-                this._memoryReadPending = null;
-        };
+        this._memoryReadPending = true;
 
         // check memory info
         new FileModule.File('/proc/meminfo').read().then(lines => {
-            try {
-                let m = Object.fromEntries([...lines.matchAll(/^(\w+):\s+(\d+)/gm)].map(x => [x[1], +x[2]]));
-                let total = m.MemTotal || 0, avail = m.MemAvailable || 0, swapTotal = m.SwapTotal || 0;
-                let swapFree = m.SwapFree || 0, cached = m.Cached || 0, memFree = m.MemFree || 0;
+            let m = Object.fromEntries([...lines.matchAll(/^(\w+):\s+(\d+)/gm)].map(x => [x[1], +x[2]]));
+            let total = m.MemTotal || 0, avail = m.MemAvailable || 0, swapTotal = m.SwapTotal || 0;
+            let swapFree = m.SwapFree || 0, cached = m.Cached || 0, memFree = m.MemFree || 0;
 
-                let used = total - avail;
-                let utilized = total ? used / total : 0;
-                let swapUsed = swapTotal - swapFree;
-                let swapUtilized = swapTotal ? swapUsed / swapTotal : 0;
+            let used = total - avail;
+            let utilized = total ? used / total : 0;
+            let swapUsed = swapTotal - swapFree;
+            let swapUtilized = swapTotal ? swapUsed / swapTotal : 0;
 
-                this._returnValue(callback, 'Usage', utilized, 'memory', 'percent');
-                this._returnValue(callback, 'memory', utilized, 'memory-group', 'percent');
-                this._returnValue(callback, 'Physical', total, 'memory', 'memory');
-                this._returnValue(callback, 'Available', avail, 'memory', 'memory');
-                this._returnValue(callback, 'Allocated', used, 'memory', 'memory');
-                this._returnValue(callback, 'Cached', cached, 'memory', 'memory');
-                this._returnValue(callback, 'Free', memFree, 'memory', 'memory');
-                this._returnValue(callback, 'Swap Total', swapTotal, 'memory', 'memory');
-                this._returnValue(callback, 'Swap Free', swapFree, 'memory', 'memory');
-                this._returnValue(callback, 'Swap Used', swapUsed, 'memory', 'memory');
-                this._returnValue(callback, 'Swap Usage', swapUtilized, 'memory', 'percent');
-            } finally {
-                release();
-            }
-        }, release).catch(err => { });
+            this._returnValue(callback, 'Usage', utilized, 'memory', 'percent');
+            this._returnValue(callback, 'memory', utilized, 'memory-group', 'percent');
+            this._returnValue(callback, 'Physical', total, 'memory', 'memory');
+            this._returnValue(callback, 'Available', avail, 'memory', 'memory');
+            this._returnValue(callback, 'Allocated', used, 'memory', 'memory');
+            this._returnValue(callback, 'Cached', cached, 'memory', 'memory');
+            this._returnValue(callback, 'Free', memFree, 'memory', 'memory');
+            this._returnValue(callback, 'Swap Total', swapTotal, 'memory', 'memory');
+            this._returnValue(callback, 'Swap Free', swapFree, 'memory', 'memory');
+            this._returnValue(callback, 'Swap Used', swapUsed, 'memory', 'memory');
+            this._returnValue(callback, 'Swap Usage', swapUtilized, 'memory', 'percent');
+        }).catch(err => { }).finally(() => {
+            this._memoryReadPending = false;
+        });
     }
 
     _queryProcessor(callback, dwell) {
@@ -659,7 +653,12 @@ export const Sensors = GObject.registerClass({
             return;
         }
 
-        this._nvidia_smi_process.read('\n').then(lines => {
+        // a read that ends after its process was replaced or stopped must not act on the current one
+        const process = this._nvidia_smi_process;
+        process.read('\n').then(lines => {
+            if (process !== this._nvidia_smi_process)
+                return;
+
             const expectedSplitLength = 19;
             let valid = lines.filter(line => line.trim() &&
                 line.split(',').length >= expectedSplitLength);
@@ -683,6 +682,9 @@ export const Sensors = GObject.registerClass({
                 this._reconfigureNvidiaSmiProcess();
             }
         }).catch(err => {
+            if (process !== this._nvidia_smi_process)
+                return;
+
             this._disableGpuLabels(callback);
             this._terminateNvidiaSmiProcess();
         });
@@ -1091,7 +1093,13 @@ export const Sensors = GObject.registerClass({
             let proc = Gio.Subprocess.new(
                 ['nvidia-smi', '--query-gpu=name', '--format=csv,noheader,nounits'],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+            this._nvidia_gpu_count_process = proc;
             proc.communicate_utf8_async(null, null, (subprocess, res) => {
+                // a probe stopped by _terminateNvidiaSmiProcess() must not set the count
+                if (subprocess !== this._nvidia_gpu_count_process)
+                    return;
+                this._nvidia_gpu_count_process = null;
+
                 try {
                     let [, stdout] = subprocess.communicate_utf8_finish(res);
                     let count = stdout.trim().split('\n').filter(line => line.trim()).length;
@@ -1106,6 +1114,11 @@ export const Sensors = GObject.registerClass({
         if (this._nvidia_smi_process) {
             this._nvidia_smi_process.terminate();
             this._nvidia_smi_process = null;
+        }
+
+        if (this._nvidia_gpu_count_process) {
+            this._nvidia_gpu_count_process.force_exit();
+            this._nvidia_gpu_count_process = null;
         }
     }
 

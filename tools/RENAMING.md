@@ -1,4 +1,4 @@
-# The rename to Vitals Plus, and what is open before an extensions.gnome.org (EGO) submission
+# The rename to Vitals Plus, and submitting it to extensions.gnome.org (EGO)
 
 In identity, until this rename the fork differed from upstream only in `metadata.json` (uuid `vitals-fork@tutunak.github.io`,
 name "Vitals (fork)", url `https://github.com/tutunak/Vitals`) and its GType names; it kept upstream's settings
@@ -34,7 +34,7 @@ Why this name (checked 2026-11-28; re-check before submitting):
   were Vitals itself (`Vitals@CoreCoding.com`, https://extensions.gnome.org/extension/1460/vitals/) and an unrelated
   "vitals widget" (`vitalsWidget@ctrln3rd.github.com`, https://extensions.gnome.org/extension/9072/vitals-widget/).
 - Known risks, accepted: a derived name can read as an official edition of Vitals. "Vitals Plus" is also the name of a
-  clinical vital-signs monitor from Capsule, a different field. No trademark registry has been searched yet (below).
+  clinical vital-signs monitor from Capsule, a different field. No trademark registry has been searched; the owner accepted the name on 2026-11-28.
 
 ## Other changes in the rename
 
@@ -42,9 +42,11 @@ Why this name (checked 2026-11-28; re-check before submitting):
   points feature requests and bugs at `github.com/tutunak/VitalsPlus/issues` and ends with "A fork of Vitals by
   corecoding." The `donations` block (upstream author's PayPal) is gone. `version` and `shell-version` are unchanged.
 - Public IP: the default of `network-public-ip-provider` is `2` (api.ipify.org) instead of `0` ("Core Coding",
-  `https://ipv4.corecoding.com`, the upstream author's server). "Core Coding" stays selectable.
+  `https://ipv4.corecoding.com`, the upstream author's server). Later the "Core Coding" provider was removed
+  altogether (see "Authorship, licence and the Core Coding removal" below).
 - `prefs.ui` About text: issues link to this fork, "Based on Vitals by corecoding" links upstream, no Donate link.
   The preferences sidebar title is the extension's `name` from `metadata.json`, set at runtime in `prefs.js`.
+  Reworded afterwards (below).
 - Donations: `.github/FUNDING.yml` deleted, donate line dropped from `README.md`.
 - `.github/ISSUE_TEMPLATE/`: the contact link and the checkboxes point at this fork's README, not upstream's wiki.
 - Release workflow (`.github/workflows/main.yml`): runs only by hand (`workflow_dispatch`); pushing to `master`
@@ -52,7 +54,32 @@ Why this name (checked 2026-11-28; re-check before submitting):
   Tags still derive from `metadata.json` `version`.
 - `tools/e2e/run.py` reads the gettext domain from `metadata.json` and compiles every `<domain>.mo` itself; committed
   `.mo` files are not staged.
-- `LICENSE` and the copyright headers (`values.js`, `sensors.js`, "Chris Monahan") are kept as they were.
+- `LICENSE` is unchanged. The copyright headers in `values.js` and `sensors.js` ("Chris Monahan") keep their text and
+  terms; a line for the fork's author was added under them (below).
+
+### Authorship, licence and the Core Coding removal
+
+The owner decided on 2026-11-28 to drop mentions of the previous author that nothing requires, and to be named as an
+author. What stays is what the licence, the EGO attribution rule or the installer's migration needs.
+
+- About text (`prefs.ui`): "Vitals Plus by Dmitrii Kotov (tutunak), based on Vitals by corecoding. Feature requests or
+  bugs? Please visit GitHub. No warranty, expressed or implied." The msgid changed by hand in the `.pot` and in every
+  `.po`; the entry is plainly untranslated there now (no `#, fuzzy`, no `#|`, no old translation, which carried the
+  original author's donate links). The `.pot` header's `Last-Translator` is the placeholder
+  `FULL NAME <EMAIL@ADDRESS>`. Translator credits in the `.po` headers (es, pl, tr) are kept.
+- Copyright: `// SPDX-License-Identifier: GPL-2.0-or-later` and `// Copyright (c) 2026 Dmitrii Kotov (tutunak)` start
+  `notifier.js` and `helpers/notify.js`, the fork's own files. `sensors.js` and `values.js` get
+  `Copyright (c) 2026, Dmitrii Kotov (tutunak)` under Chris Monahan's line. Upstream files without a header got none.
+- `README.md`: a byline ("By Dmitrii Kotov (tutunak), based on Vitals by corecoding."), a "License" section, the
+  "This fork" section trimmed (no upstream issue link, no Core Coding sentence), "Credits" cut to one sentence (Vitals,
+  and freon as its origin), the Disclaimer names the authors of Vitals Plus only.
+- Core Coding provider removed. `network-public-ip-provider` is `1` = MyIP.com, `2` = ipify (default); a stored `0` or
+  any unknown value is treated as ipify, so the schema has no `<range>` (the installer tests migrate a stored `0`
+  from the original). `sensors.js` has no `https://ipv4.corecoding.com` branch. In prefs the combo lists MyIP.com
+  (row 0) and ipify (row 1), row `i` is value `i + 1`, and a stored `0` or unknown value shows as ipify without
+  being written back. Only MyIP.com gives a country flag. A lookup that is not the latest one started, or whose
+  provider is no longer the selected one, reports nothing (a slow MyIP.com answer after a switch to ipify used to
+  install its flag, and the ipify answer with the same address was then dropped as unchanged).
 
 ### Translations
 
@@ -62,7 +89,8 @@ The catalogs were edited by hand, not regenerated: the `.pot` was made with Poed
 translations (tried: Czech 182 → 173 translated). After the `git mv`s only the schema file name in `#:` references and
 `X-Poedit-SearchPath-5`, and the About msgid, changed. The About entry is `#, fuzzy` in every `.po`, with the old
 msgid as `#|` and the old translation kept as a hint; the committed `.mo` files were recompiled with `msgfmt`. Every
-locale lost exactly that one translated message to fuzzy; no other msgid left the translated set.
+locale lost exactly that one translated message to fuzzy; no other msgid left the translated set. That entry was
+later reworded and made plainly untranslated ("Authorship, licence and the Core Coding removal" above).
 
 ## Moving an existing install (the owner's laptop)
 
@@ -85,25 +113,21 @@ of this tree:
 - The install tests (`bash tools/tests/install/run.sh`) cover the migration, the previous uuid and the failure cases
   in a throwaway keyfile settings backend.
 
-## Still open before an EGO submission
+## Submitting
 
-- [ ] **Trademark search** for "Vitals Plus": USPTO, EUIPO and WIPO.
-- [ ] **Licence**: EGO wants GPL-2.0-or-later-compatible terms and credit to the original author. `LICENSE` is the
-      GPL-2.0 text, and upstream's README does not say whether "or later" applies; ask or check upstream before
-      submitting. Keep upstream's copyright headers; add the fork's line next to them only in new files.
-- [ ] **`shell-version`**: `["45" … "51"]`. EGO allows stable releases plus at most one development release and no
-      future versions: check that 51 is released (or the current development release) on the submission day, and
-      test on the versions listed.
-- [ ] **`shexli`** on the release zip: run the workflow by hand, or locally `pip install shexli "tree-sitter<0.26"`
-      and `shexli vitals-plus.zip`. Upload the workflow's zip (no `gschemas.compiled`, `.po`, `.pot` or `tools/`),
-      not `tools/install.sh --pack-only` output, which includes `gschemas.compiled` for local installs.
-- [ ] **Screenshots** for the EGO page (the README's `howtouse.gif` is upstream's demo).
-- [ ] **"Not AI-generated" review**: EGO rejects submissions that look machine-generated (unnecessary code,
-      inconsistent style, imaginary APIs, prompts in comments). The submitter must be able to explain every line
-      uploaded, including code written with AI help; review and trim before submitting.
-- [ ] The About text is untranslated (fuzzy) in every locale until translators update it.
+1. Build the zip with the workflow (Actions, "Build Release Asset", "Run workflow"), or by hand from a clean checkout
+   of `master`: compile each `locale/*/LC_MESSAGES/vitals-plus.po` with `msgfmt` as the workflow does, then run the
+   workflow's `zip vitals-plus.zip -r * -x …` command. Don't upload `tools/install.sh --pack-only` output: it includes
+   `gschemas.compiled` for local installs.
+2. Run `shexli vitals-plus.zip` (`pip install shexli "tree-sitter<0.26"`). shexli 0.2.1 reports EGO-M-004 on
+   `shell-version` because it treats every major version above 50 as a future release; that one is expected while
+   the listed versions are released.
+3. Log in at <https://extensions.gnome.org/upload/> and upload `vitals-plus.zip`, then add a screenshot on the
+   extension's page.
 
 Review guidelines: <https://gjs.guide/extensions/review-guidelines/review-guidelines.html>. Re-check for each
 submission: everything created in `enable()` is undone in `disable()`; no GTK in the Shell process and no St/Clutter in
 prefs; low log volume; `nvidia-smi` is spawned carefully (`helpers/subprocess.js`); the public IP lookup stays a
-user-visible, switchable feature (`include-public-ip`), not telemetry; every file under `icons/` is referenced.
+user-visible, switchable feature (`include-public-ip`), not telemetry; every file under `icons/` is referenced, apart
+from the licence notices (`icons/CREDITS`, `icons/flags/flag-icons.LICENSE`). The three Freon-derived icons
+(`original/fan`, `original/voltage`, `gnome/fan`) carry dated change notices: add the date when you change one.
